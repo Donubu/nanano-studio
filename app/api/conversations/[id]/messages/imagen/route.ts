@@ -11,6 +11,7 @@ import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import { isRedisConfigured, createRedisConnection } from "@/lib/redis";
 import { getImagenQueue, jobChannel, ImagenJobEvent, IMAGEN_QUEUE_NAME, hasActiveWorkers } from "@/lib/queue";
 import { checkClientCreditQuota, CREDIT_ERROR_CODE } from "@/lib/client-credits";
+import { closeController } from "@/lib/sse-close";
 
 // Allow up to 5 minutes for image generation (retries can be slow)
 export const maxDuration = 300;
@@ -340,7 +341,7 @@ export async function POST(
                 sendEvent({ type: "error", message: "Worker timeout" });
                 clearInterval(heartbeat);
                 controllerClosed = true;
-                controller.close();
+                closeController(controller);
                 subRedis.unsubscribe();
                 subRedis.disconnect();
               }
@@ -356,7 +357,7 @@ export async function POST(
                 clearInterval(heartbeat);
                 clearTimeout(workerTimeout);
                 controllerClosed = true;
-                controller.close();
+                closeController(controller);
                 subRedis.disconnect();
               }
             });
@@ -371,7 +372,7 @@ export async function POST(
                   clearInterval(heartbeat);
                   clearTimeout(workerTimeout);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                   subRedis.unsubscribe();
                   subRedis.disconnect();
                 } else {
@@ -539,7 +540,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
 
           // Generate title (fire-and-forget)
           if (needsTitle) {
@@ -585,7 +586,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
         }
       },
       cancel() {

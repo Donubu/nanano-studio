@@ -110,11 +110,33 @@ export function attachmentHeader(fileName: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
-/** Body de un archivo del bucket como trozos. */
-export async function* fetchChunks(url: string): AsyncGenerator<Uint8Array> {
-  const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Error(`No se pudo leer ${url} (HTTP ${res.status})`);
-  const reader = res.body.getReader();
+/**
+ * Entradas de un ZIP: cada archivo se pide ANTES de escribir su encabezado,
+ * así uno que no responde (borrado, error del bucket) se omite en vez de
+ * cortar la descarga entera a medio camino. `onSkip` recibe los omitidos.
+ */
+export async function* zipEntriesFor(
+  files: { fileName: string; url: string }[],
+  onSkip?: (fileName: string, reason: string) => void,
+): AsyncGenerator<{ name: string; data: AsyncIterable<Uint8Array> }> {
+  for (const f of files) {
+    let res: Response;
+    try {
+      res = await fetch(f.url);
+    } catch (error) {
+      onSkip?.(f.fileName, error instanceof Error ? error.message : String(error));
+      continue;
+    }
+    if (!res.ok || !res.body) {
+      onSkip?.(f.fileName, `HTTP ${res.status}`);
+      continue;
+    }
+    yield { name: f.fileName, data: bodyChunks(res.body) };
+  }
+}
+
+async function* bodyChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return;

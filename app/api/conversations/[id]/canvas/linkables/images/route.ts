@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { linkableImageFiles } from "@/lib/canvas-links";
-import { attachmentHeader, fetchChunks } from "@/lib/canvas-video-downloads";
+import { attachmentHeader, zipEntriesFor } from "@/lib/canvas-video-downloads";
 import { zipStream } from "@/lib/zip-stream";
 
 // GET ?conv=<canvas de origen>&node=<id> - Una imagen de otro canvas del
@@ -37,7 +37,9 @@ export async function GET(
   }
 
   if (list.files.length === 0) return NextResponse.json({ error: "Ese canvas no tiene imágenes" }, { status: 404 });
-  const iterator = zipStream(list.files.map((f) => ({ name: f.fileName, data: fetchChunks(f.url) })));
+  const iterator = zipStream(
+    zipEntriesFor(list.files, (fileName, reason) => console.warn(`[linkables images zip] omitido "${fileName}": ${reason}`)),
+  );
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {

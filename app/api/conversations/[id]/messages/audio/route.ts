@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
+import { closeController } from "@/lib/sse-close";
 import {
   generateSingleSpeakerAudio,
   generateMultiSpeakerAudio,
@@ -535,7 +536,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
 
         } catch (error) {
           console.error("[Audio] Error generating audio:", error);
@@ -567,7 +568,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
         }
       },
       cancel() {

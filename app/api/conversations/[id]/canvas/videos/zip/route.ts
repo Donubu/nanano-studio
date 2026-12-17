@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { attachmentHeader, canvasVideoFiles, fetchChunks } from "@/lib/canvas-video-downloads";
+import { attachmentHeader, canvasVideoFiles, zipEntriesFor } from "@/lib/canvas-video-downloads";
 import { zipStream } from "@/lib/zip-stream";
 
-// GET - Todos los videos listos del canvas en un ZIP (sin comprimir, en
-// streaming), numerados en el orden del panel "Videos".
+// GET - Videos listos del canvas en un ZIP (sin comprimir, en streaming),
+// numerados en el orden del panel "Videos". Con `?nodes=id1,id2` solo esos
+// (selección o un acto del panel) y `name` le pone nombre al ZIP. Los nombres
+// numerados no cambian: un video conserva su número aunque se baje por partes.
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth();
@@ -14,10 +16,18 @@ export async function GET(
   const { id } = await params;
   const list = await canvasVideoFiles(Number(id), { id: Number(session.user.id), isAdmin: session.user.role === "admin" });
   if (!list) return NextResponse.json({ error: "Canvas no encontrado" }, { status: 404 });
-  if (list.files.length === 0) return NextResponse.json({ error: "Este canvas no tiene videos listos" }, { status: 404 });
 
-  const entries = list.files.map((f) => ({ name: f.fileName, data: fetchChunks(f.url) }));
-  const iterator = zipStream(entries);
+  const sel = request.nextUrl.searchParams.get("nodes");
+  const wanted = sel ? new Set(sel.split(",").map((s) => s.trim()).filter(Boolean)) : null;
+  const files = wanted ? list.files.filter((f) => wanted.has(f.nodeId)) : list.files;
+  if (files.length === 0) return NextResponse.json({ error: "No hay videos listos para descargar" }, { status: 404 });
+
+  const name = (request.nextUrl.searchParams.get("name") || "").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80);
+  const zipName = wanted ? `${list.title} - ${name || `${files.length} videos`}.zip` : `${list.title} - videos.zip`;
+
+  const iterator = zipStream(
+    zipEntriesFor(files, (fileName, reason) => console.warn(`[canvas videos zip] omitido "${fileName}": ${reason}`)),
+  );
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -36,7 +46,7 @@ export async function GET(
   return new Response(stream, {
     headers: {
       "Content-Type": "application/zip",
-      "Content-Disposition": attachmentHeader(`${list.title} - videos.zip`),
+      "Content-Disposition": attachmentHeader(zipName),
       "Cache-Control": "no-store",
     },
   });

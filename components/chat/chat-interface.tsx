@@ -569,12 +569,11 @@ export function ChatInterface() {
         setMounted(true);
     }, []);
 
-    // Auto-collapse both sidebars for full (estudio) and canvas conversations
+    // Full (estudio) colapsa ambos sidebars; canvas solo el derecho (el menú
+    // izquierdo queda como lo dejó el usuario).
     useEffect(() => {
-        if (isFullConversation || isCanvasConversation) {
-            setLeftSidebarOpen(false);
-            setRightSidebarOpen(false);
-        }
+        if (isFullConversation) setLeftSidebarOpen(false);
+        if (isFullConversation || isCanvasConversation) setRightSidebarOpen(false);
     }, [isFullConversation, isCanvasConversation]);
 
     // Fetch pending changelog on mount

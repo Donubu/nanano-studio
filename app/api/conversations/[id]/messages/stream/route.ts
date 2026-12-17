@@ -8,6 +8,7 @@ import { validateSourceUrls } from "@/lib/attached-files";
 import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import { isRedisConfigured, createRedisConnection } from "@/lib/redis";
 import { getStreamQueue, jobChannel, StreamJobEvent, hasActiveWorkers } from "@/lib/queue";
+import { closeController } from "@/lib/sse-close";
 import { isNanoBananaModelId } from "@/lib/image-model-family";
 
 // Guardar imagen generada en S3 y retornar la URL de CloudFront y tamaño
@@ -627,7 +628,7 @@ export async function POST(
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: "Worker timeout" })}\n\n`));
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                   subRedis.unsubscribe();
                   subRedis.disconnect();
                 }
@@ -643,7 +644,7 @@ export async function POST(
                   clearInterval(heartbeat);
                   clearTimeout(workerTimeout);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                   subRedis.disconnect();
                 }
               });
@@ -658,7 +659,7 @@ export async function POST(
                     clearInterval(heartbeat);
                     clearTimeout(workerTimeout);
                     controllerClosed = true;
-                    controller.close();
+                    closeController(controller);
                     subRedis.unsubscribe();
                     subRedis.disconnect();
                   } else {
@@ -829,7 +830,7 @@ export async function POST(
                 );
                 clearInterval(heartbeat);
                 controllerClosed = true;
-                controller.close();
+                closeController(controller);
               }
 
               if (needsTitle && !skip_user_message) {
@@ -855,7 +856,7 @@ export async function POST(
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: errorMessage, id: modelResult.insertId })}\n\n`));
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                 }
               } catch (dbErr) {
                 console.error("Error guardando error:", dbErr);
@@ -863,7 +864,7 @@ export async function POST(
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", message: errorMessage })}\n\n`));
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                 }
               }
             }
@@ -1116,7 +1117,7 @@ export async function POST(
                   );
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                 }
 
                 // Generar título después de completar exitosamente (fire-and-forget)
@@ -1168,7 +1169,7 @@ export async function POST(
                   );
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                 }
               },
             },
@@ -1218,7 +1219,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
         }
       },
       cancel() {

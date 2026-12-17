@@ -4,10 +4,12 @@
 // y los propios) con su link, para copiarlo, abrirlo o descargarlo. Las
 // descargas las hace el servidor (`…/canvas/videos/file` y `/zip`) con los
 // mismos nombres numerados: "Descargar todos" es UN ZIP (el navegador corta
-// las series largas de descargas sueltas).
+// las series largas de descargas sueltas). También se puede bajar por partes:
+// casillas por video y por grupo (canvas de origen, p. ej. un ACTO) y un ZIP
+// por grupo; los nombres numerados son los mismos que en el ZIP completo.
 
 import { useMemo, useState } from "react";
-import { Check, ClipboardCopy, Copy, Download, ExternalLink, Film, LocateFixed, X } from "lucide-react";
+import { Check, ClipboardCopy, Copy, Download, ExternalLink, Film, LocateFixed, Package, X } from "lucide-react";
 import { listCanvasVideos, videoFileName, type CanvasVideo } from "../lib/canvas-videos";
 
 type N = Parameters<typeof listCanvasVideos>[0][number];
@@ -42,6 +44,7 @@ export function VideosPanel({
   const ready = videos.filter((v) => v.url);
   const [copied, setCopied] = useState<string | null>(null);
   const [zipStarted, setZipStarted] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
 
   if (!isOpen) return null;
 
@@ -66,6 +69,24 @@ export function VideosPanel({
     triggerDownload(`${base}/zip`);
     setZipStarted(true);
   };
+  // ZIP de una parte: solo esos videos (con su número del ZIP completo).
+  const downloadSome = (ids: string[], name: string) => {
+    if (ids.length === 0) return;
+    triggerDownload(`${base}/zip?nodes=${encodeURIComponent(ids.join(","))}&name=${encodeURIComponent(name)}`);
+    setZipStarted(true);
+  };
+  const readyIds = new Set(ready.map((v) => v.nodeId));
+  const selectedReady = [...selected].filter((id) => readyIds.has(id));
+  const toggle = (ids: string[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  const readyOfGroup = (group: string) => ready.filter((v) => v.group === group).map((v) => v.nodeId);
 
   const allLinks = ready.map((v) => `${v.label}\t${v.url}`).join("\n");
 
@@ -105,6 +126,24 @@ export function VideosPanel({
           {copied === "all" ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
           Copiar todos los links
         </button>
+        <button
+          type="button"
+          onClick={() => downloadSome(selectedReady, `${selectedReady.length} seleccionados`)}
+          disabled={selectedReady.length === 0 || conversationId <= 0}
+          className="flex items-center gap-1.5 rounded-md border border-primary px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+          title="Un ZIP solo con los videos marcados"
+        >
+          <Package className="h-3.5 w-3.5" />
+          Descargar seleccionados ({selectedReady.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelected(selectedReady.length === ready.length ? new Set() : new Set(ready.map((v) => v.nodeId)))}
+          disabled={ready.length === 0}
+          className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+        >
+          {selectedReady.length === ready.length && ready.length > 0 ? "Quitar todos" : "Marcar todos"}
+        </button>
         {zipStarted && (
           <p className="w-full text-xs text-muted-foreground">
             El ZIP se arma mientras se descarga: el navegador no sabe el tamaño total hasta que termina. Puede tardar unos minutos.
@@ -120,9 +159,24 @@ export function VideosPanel({
           const header = i === 0 || videos[i - 1].group !== v.group ? v.group : null;
           return (
             <div key={v.nodeId}>
-              {header && <div className="mb-1 mt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground first:mt-0">{header}</div>}
+              {header && <GroupHeader
+                group={header}
+                ids={readyOfGroup(header)}
+                selected={selected}
+                onToggle={toggle}
+                onDownload={(ids) => downloadSome(ids, header)}
+                disabled={conversationId <= 0}
+              />}
               <div className="rounded-md border border-border px-2 py-1.5">
                 <div className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 shrink-0 accent-primary"
+                    checked={selected.has(v.nodeId)}
+                    disabled={!v.url}
+                    onChange={(e) => toggle([v.nodeId], e.target.checked)}
+                    title={v.url ? "Marcar para descargar" : "Todavía sin video"}
+                  />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium" title={v.label}>
                     {v.label}
                   </span>
@@ -161,6 +215,51 @@ export function VideosPanel({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function GroupHeader({
+  group,
+  ids,
+  selected,
+  onToggle,
+  onDownload,
+  disabled,
+}: {
+  group: string;
+  ids: string[];
+  selected: Set<string>;
+  onToggle: (ids: string[], on: boolean) => void;
+  onDownload: (ids: string[]) => void;
+  disabled: boolean;
+}) {
+  const count = ids.filter((id) => selected.has(id)).length;
+  const all = ids.length > 0 && count === ids.length;
+  return (
+    <div className="mb-1 mt-3 flex items-center gap-2 first:mt-0">
+      <input
+        type="checkbox"
+        className="h-3.5 w-3.5 accent-primary"
+        checked={all}
+        ref={(el) => {
+          if (el) el.indeterminate = count > 0 && !all;
+        }}
+        disabled={ids.length === 0}
+        onChange={(e) => onToggle(ids, e.target.checked)}
+        title={`Marcar los ${ids.length} videos listos de ${group}`}
+      />
+      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{group}</span>
+      <button
+        type="button"
+        onClick={() => onDownload(ids)}
+        disabled={ids.length === 0 || disabled}
+        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+        title={`Un ZIP con los ${ids.length} videos listos de ${group}`}
+      >
+        <Download className="h-3 w-3" />
+        ZIP ({ids.length})
+      </button>
     </div>
   );
 }

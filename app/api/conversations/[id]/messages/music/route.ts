@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
+import { closeController } from "@/lib/sse-close";
 import {
   generateMusic,
   convertMusicPcmToMp3,
@@ -321,7 +322,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
 
           // Generate title if needed (fire-and-forget)
           if (needsTitle && promptSummary) {
@@ -377,7 +378,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
         }
       },
       cancel() {

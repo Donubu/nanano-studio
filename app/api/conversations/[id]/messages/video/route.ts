@@ -14,6 +14,7 @@ import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import { acquireSlot, releaseSlot, waitForSlot } from "@/lib/veo-semaphore";
 import { isRedisConfigured } from "@/lib/redis";
 import { checkClientCreditQuota, CREDIT_ERROR_CODE } from "@/lib/client-credits";
+import { closeController } from "@/lib/sse-close";
 
 type QualityTier = "normal" | "hq";
 
@@ -273,7 +274,7 @@ export async function POST(
               sendEvent({ type: "error", message: "Tu usuario no tiene acceso a modelos OpenRouter. Solicítalo al administrador." });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           }
@@ -284,7 +285,7 @@ export async function POST(
               sendEvent({ type: "error", message: "API de Kling no configurada (falta KLING_ACCESS_KEY / KLING_SECRET_KEY)" });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           } else if (isXaiProvider) {
@@ -292,7 +293,7 @@ export async function POST(
               sendEvent({ type: "error", message: "API de xAI Video no configurada (falta XAI_API_KEY)" });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           } else if (isOpenRouterProvider) {
@@ -300,7 +301,7 @@ export async function POST(
               sendEvent({ type: "error", message: "API de OpenRouter no configurada (falta OPENROUTER_API_KEY)" });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           } else if (isOmniProvider) {
@@ -308,7 +309,7 @@ export async function POST(
               sendEvent({ type: "error", message: "API de Gemini Omni no configurada (falta GEMINI_API_KEY)" });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           } else {
@@ -316,7 +317,7 @@ export async function POST(
               sendEvent({ type: "error", message: "API de Google AI Video no configurada" });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
           }
@@ -452,7 +453,7 @@ export async function POST(
               sendEvent({ type: "error", message: validationError });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
 
@@ -508,7 +509,7 @@ export async function POST(
                 sendEvent({ type: "error", message: "Kling soporta maximo 1 video como input" });
                 clearInterval(heartbeat);
                 controllerClosed = true;
-                controller.close();
+                closeController(controller);
                 return;
               }
               const maxImages = videoAssets.length > 0 ? 4 : 7;
@@ -516,7 +517,7 @@ export async function POST(
                 sendEvent({ type: "error", message: `Kling soporta maximo ${maxImages} imagenes${videoAssets.length > 0 ? " cuando se incluye un video" : ""}` });
                 clearInterval(heartbeat);
                 controllerClosed = true;
-                controller.close();
+                closeController(controller);
                 return;
               }
               // Kling: audio not supported with video input
@@ -589,7 +590,7 @@ export async function POST(
               sendEvent({ type: "error", message: validationError });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
 
@@ -655,7 +656,7 @@ export async function POST(
               sendEvent({ type: "error", message: validationError });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
 
@@ -718,7 +719,7 @@ export async function POST(
               sendEvent({ type: "error", message: validationError });
               clearInterval(heartbeat);
               controllerClosed = true;
-              controller.close();
+              closeController(controller);
               return;
             }
 
@@ -819,7 +820,7 @@ export async function POST(
                   sendEvent({ type: "error", message: "Tiempo de espera agotado. Demasiadas generaciones en curso. Intenta en unos minutos." });
                   clearInterval(heartbeat);
                   controllerClosed = true;
-                  controller.close();
+                  closeController(controller);
                   return;
                 }
                 veoSlotId = waitedSlot.slotId;
@@ -971,7 +972,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
 
         } catch (error) {
           console.error("[Video] Error generating video:", error);
@@ -1010,7 +1011,7 @@ export async function POST(
 
           clearInterval(heartbeat);
           controllerClosed = true;
-          controller.close();
+          closeController(controller);
         }
       },
       cancel() {
