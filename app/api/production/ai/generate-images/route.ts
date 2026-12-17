@@ -1,5 +1,5 @@
 // Endpoint: genera las imágenes de los slots de una propuesta IA con el
-// generador de imágenes de la plataforma (Nano Banana 2 por la API de
+// generador de imágenes de la plataforma (Nano Banana 3 por la API de
 // Gemini por defecto) y las sube a GCS. Imagen 4 por Vertex no sirve acá:
 // GOOGLE_CLOUD_LOCATION=global (local y prod) y Imagen no existe en global.
 // Los prompts los escribió el planificador (layout-planner.ts); el cliente

@@ -8,6 +8,7 @@ import { validateSourceUrls } from "@/lib/attached-files";
 import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import { isRedisConfigured, createRedisConnection } from "@/lib/redis";
 import { getStreamQueue, jobChannel, StreamJobEvent, hasActiveWorkers } from "@/lib/queue";
+import { isNanoBananaModelId } from "@/lib/image-model-family";
 
 // Guardar imagen generada en S3 y retornar la URL de CloudFront y tamaño
 async function saveGeneratedImage(image: GeneratedImage, conversationId: string): Promise<{ url: string; fileSize: number }> {
@@ -346,7 +347,7 @@ export async function POST(
 
           // Concatenar system instructions: modelo + proyecto + conversación
           const systemParts: string[] = [];
-          const isNanoBanana = effectiveModelId.includes("image-preview") || effectiveModelId.includes("flash-image");
+          const isNanoBanana = isNanoBananaModelId(effectiveModelId);
           if (isNanoBanana) {
             // Nano Banana models: force single image generation, no collages
             systemParts.push("Generate exactly ONE single image per request. Do NOT create collages, grids, multi-panel compositions, or multiple images combined into one unless the user explicitly asks for it. Be concise, use only the user's prompt.");

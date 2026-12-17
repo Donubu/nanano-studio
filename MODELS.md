@@ -12,8 +12,8 @@
 
 | Property | Value |
 |---|---|
-| **Model ID** | `gemini-3-pro-image-preview` |
-| **DB ID** | 1 |
+| **Model ID** | `gemini-3-pro-image` (estable; el preview se retiró en la migración 141) |
+| **DB ID** | asignado en la migración 141 (antes 1, el preview) |
 | **Backend** | Gemini API |
 | **Endpoint** | `/messages/stream/` |
 | **Transport** | SSE (inline in text generation) |

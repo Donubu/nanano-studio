@@ -99,6 +99,40 @@ export async function POST(
       }
     }
 
+    // Las plantillas de proyecto también apuntan a modelos por id: sin esto,
+    // los proyectos nuevos se creaban sin el modelo retirado ni su reemplazo.
+    if (replacement_model_id) {
+      const oldId = Number(id);
+      const newId = Number(replacement_model_id);
+      const [templates] = await pool.execute<RowDataPacket[]>(
+        "SELECT id, config FROM project_templates"
+      );
+      for (const tpl of templates) {
+        const config = typeof tpl.config === "string" ? JSON.parse(tpl.config) : tpl.config;
+        if (!config || typeof config !== "object") continue;
+        let changed = false;
+        for (const typeConfig of Object.values(config) as Array<{ models?: Array<{ model_id: number; is_default?: boolean }> }>) {
+          if (!Array.isArray(typeConfig?.models)) continue;
+          const oldEntry = typeConfig.models.find((m) => Number(m.model_id) === oldId);
+          if (!oldEntry) continue;
+          const newEntry = typeConfig.models.find((m) => Number(m.model_id) === newId);
+          if (newEntry) {
+            if (oldEntry.is_default) newEntry.is_default = true;
+            typeConfig.models = typeConfig.models.filter((m) => m !== oldEntry);
+          } else {
+            oldEntry.model_id = newId;
+          }
+          changed = true;
+        }
+        if (changed) {
+          await pool.execute<ResultSetHeader>(
+            "UPDATE project_templates SET config = ? WHERE id = ?",
+            [JSON.stringify(config), tpl.id]
+          );
+        }
+      }
+    }
+
     // Mark model as obsolete and inactive
     await pool.execute<ResultSetHeader>(
       `UPDATE models SET is_obsolete = TRUE, is_active = FALSE, replaced_by_model_id = ?

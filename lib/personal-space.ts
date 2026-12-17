@@ -20,6 +20,31 @@ interface TemplateConfig {
 export async function applyTemplateToProject(projectId: number, config: TemplateConfig) {
   const types = ["text", "image", "video", "audio", "music"] as const;
 
+  // Una plantilla puede apuntar a un modelo que después se marcó obsoleto
+  // (p. ej. gemini-3.1-pro-preview → gemini-3.8-flash). Se sigue
+  // replaced_by_model_id hasta un modelo activo; si no, el proyecto quedaba
+  // sin modelos de ese tipo (y sin canvas, que exige texto + imagen + video).
+  const [modelRows] = await pool.execute<RowDataPacket[]>(
+    "SELECT id, is_active, replaced_by_model_id FROM models"
+  );
+  const modelsById = new Map<number, { active: boolean; replacedBy: number | null }>();
+  for (const r of modelRows) {
+    modelsById.set(Number(r.id), {
+      active: Boolean(r.is_active),
+      replacedBy: r.replaced_by_model_id != null ? Number(r.replaced_by_model_id) : null,
+    });
+  }
+  const resolveActiveModel = (modelId: number): number | null => {
+    let current: number | null = Number(modelId);
+    for (let hops = 0; current != null && hops < 10; hops++) {
+      const m = modelsById.get(current);
+      if (!m) return null;
+      if (m.active) return current;
+      current = m.replacedBy;
+    }
+    return null;
+  };
+
   for (const type of types) {
     const typeConfig = config[type];
     if (!typeConfig) continue;
@@ -37,19 +62,30 @@ export async function applyTemplateToProject(projectId: number, config: Template
     );
 
     if (typeConfig.models && typeConfig.models.length > 0) {
+      // Modelo resuelto → fila (si dos entradas caen en el mismo reemplazo,
+      // queda una sola y conserva el default si alguna lo era).
+      const rows = new Map<number, { label: string; sort_order: number; is_default: boolean }>();
       for (let i = 0; i < typeConfig.models.length; i++) {
         const m = typeConfig.models[i];
+        const resolved = resolveActiveModel(m.model_id);
+        if (resolved == null) continue;
+        const prev = rows.get(resolved);
+        if (prev) {
+          prev.is_default = prev.is_default || Boolean(m.is_default);
+          continue;
+        }
+        rows.set(resolved, {
+          label: m.label || "",
+          sort_order: m.sort_order ?? i,
+          is_default: Boolean(m.is_default),
+        });
+      }
 
-        const [modelCheck] = await pool.execute<RowDataPacket[]>(
-          "SELECT id FROM models WHERE id = ? AND is_active = 1",
-          [m.model_id]
-        );
-        if (modelCheck.length === 0) continue;
-
+      for (const [modelId, r] of rows) {
         await pool.execute<ResultSetHeader>(
           `INSERT INTO project_generation_models (project_id, generation_type, model_id, label, sort_order, is_default)
            VALUES (?, ?, ?, ?, ?, ?)`,
-          [projectId, type, m.model_id, m.label || "", m.sort_order ?? i, m.is_default ? 1 : 0]
+          [projectId, type, modelId, r.label, r.sort_order, r.is_default ? 1 : 0]
         );
       }
     }

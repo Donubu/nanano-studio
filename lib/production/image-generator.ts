@@ -1,4 +1,4 @@
-// Generador de imágenes de la IA de producción: Nano Banana 2 por la API de
+// Generador de imágenes de la IA de producción: Nano Banana 3 por la API de
 // Gemini. Imagen 4 por Vertex no sirve: GOOGLE_CLOUD_LOCATION=global (local y
 // prod) y Imagen no existe en global. Lo usan generate-images (fotos de las
 // propuestas) y generate-skin (pieles de botones y sellos). Server-only.
@@ -7,9 +7,9 @@ import pool from "@/lib/db";
 import { RowDataPacket } from "mysql2";
 import { getClient, withRetry } from "@/lib/google-ai";
 
-export const IMAGE_MODEL = process.env.PRODUCTION_AI_IMAGE_MODEL || "gemini-3.1-flash-image-preview";
+export const IMAGE_MODEL = process.env.PRODUCTION_AI_IMAGE_MODEL || "gemini-nano-banana-3";
 // Fallback si el modelo no está en la tabla `models`.
-const FALLBACK_COST_PER_IMAGE = 0.067;
+const FALLBACK_COST_PER_IMAGE = 0.0336;
 
 export async function generateImage(
   prompt: string,

@@ -282,7 +282,7 @@ fuente del conocimiento de marca (ver "Guía de marca").
   generar y con "Verificar de nuevo". Las orientaciones se re-derivan con
   `adaptTree`. Invocación `VERIFY_REFERENCE`.
 - `POST /api/production/ai/generate-images` — llena los slots de imagen de una
-  propuesta con Nano Banana 2 (API Gemini; Imagen 4 no existe en la región
+  propuesta con Nano Banana 3 (API Gemini; Imagen 4 no existe en la región
   `global` de Vertex), una imagen por slot y proporción.
 - `POST /api/production/designs/[id]/ai/fix-adaptations` — "Revisar con IA" del
   paso Formatos (SSE): lint determinista (`layout-lint.ts`) → correcciones por

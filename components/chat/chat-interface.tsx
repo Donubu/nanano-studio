@@ -105,6 +105,7 @@ import {useNavigation, generateSlug} from "@/contexts/navigation-context";
 import {FullModeWorkspace} from "./full-mode-workspace";
 import {CanvasWorkspace} from "@/components/canvas/canvas-workspace";
 import { supportsTextThinking } from "@/lib/text-thinking";
+import { isNanoBananaModelId } from "@/lib/image-model-family";
 
 // Helper function to get the icon for a conversation based on its generation type
 function getConversationIcon(generationType: string | undefined, className: string) {
@@ -540,7 +541,7 @@ export function ChatInterface() {
         const imageModel = getSelectedModel(imageTypeConfig);
         if (!imageModel) return false;
         // All Gemini native image generation models support parallel generation
-        return imageModel.model_id.includes("image-preview") || imageModel.model_id.includes("flash-image");
+        return isNanoBananaModelId(imageModel.model_id);
     })();
 
     // Check if the current text model supports thinking/reasoning

@@ -1,5 +1,6 @@
 import { GoogleGenAI, Content, Part, GenerateContentConfig } from "@google/genai";
 import { resolveAttachedFiles } from "./attached-files";
+import { rejectsMaxOutputTokens } from "./image-model-family";
 
 // Determinar si usar Vertex AI o Gemini API
 const isVertexAI = process.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
@@ -454,7 +455,8 @@ export async function sendMessage(
     temperature: settings.temperature ?? 1.0,
     topP: settings.topP ?? 0.95,
     topK: settings.topK ?? 40,
-    maxOutputTokens: settings.maxOutputTokens ?? 8192,
+    // Nano Banana 3 rechaza max_output_tokens (400).
+    ...(!rejectsMaxOutputTokens(modelId) && { maxOutputTokens: settings.maxOutputTokens ?? 8192 }),
 
     ...(systemInstruction && { systemInstruction }),
     labels: buildLabels(labels, backend),
@@ -588,7 +590,8 @@ export async function sendMessageStream(
       temperature: settings.temperature ?? 1.0,
       topP: settings.topP ?? 0.95,
       topK: settings.topK ?? 40,
-      maxOutputTokens: settings.maxOutputTokens ?? 8192,
+      // Nano Banana 3 rechaza max_output_tokens (400).
+      ...(!rejectsMaxOutputTokens(modelId) && { maxOutputTokens: settings.maxOutputTokens ?? 8192 }),
 
       ...(systemInstruction && { systemInstruction }),
       labels: buildLabels(labels, backend),

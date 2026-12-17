@@ -25,6 +25,7 @@ import { getOpenRouterModelCaps } from "@/lib/openrouter-video-caps";
 import { useNavigation } from "@/contexts/navigation-context";
 import { type ImagenAspectRatio, getDailyPin } from "./image-settings";
 import { supportsTextThinking as modelSupportsThinking } from "@/lib/text-thinking";
+import { isNanoBananaModelId } from "@/lib/image-model-family";
 
 // ---- Types ----
 
@@ -186,7 +187,7 @@ function getImageBackend(model: ConfigModel | undefined): "imagen4" | "grok" | "
   if (!model) return null;
   if (model.api_backend === "xai" || model.model_id?.includes("grok")) return "grok";
   if (model.api_backend === "kling" || model.model_id?.includes("kling")) return "kling";
-  if (model.model_id?.includes("image-preview") || model.model_id?.includes("flash-image")) return "nanoBanana";
+  if (isNanoBananaModelId(model.model_id)) return "nanoBanana";
   return "imagen4";
 }
 
@@ -422,7 +423,7 @@ export function FullModeWorkspace({
 
   const activeImageModel = imageModels.find(m => m.id === selectedImageModelId) || imageModels.find(m => m.is_default) || imageModels[0];
   const isImagen4 = activeImageModel?.model_id?.includes("imagen-4") || activeImageModel?.model_id?.includes("grok-imagine-image") || activeImageModel?.model_id?.includes("kling-omni-image");
-  const supportsMultiImage = activeImageModel?.model_id?.includes("image-preview") || activeImageModel?.model_id?.includes("flash-image");
+  const supportsMultiImage = isNanoBananaModelId(activeImageModel?.model_id);
 
   const activeTextModel = textModels.find(m => m.id === selectedTextModelId) || textModels.find(m => m.is_default) || textModels[0];
   const supportsTextThinking = modelSupportsThinking(activeTextModel?.model_id);

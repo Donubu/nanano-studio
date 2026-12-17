@@ -12,6 +12,7 @@ import { linkedImageForEdge, linkedStageForEdge, linkedTextForHandle } from "../
 import { resolveScriptContext, sceneReferenceImages } from "../lib/scene-context";
 import { galleryOutput, lookupFrom, nodeTextOutput, staticTextOutput } from "../lib/node-outputs";
 import type { CanvasGenerationConfig } from "../canvas-workspace";
+import { isNanoBananaModelId } from "@/lib/image-model-family";
 
 type SetNodesFn = (updater: (nds: Node[]) => Node[]) => void;
 
@@ -80,19 +81,20 @@ interface UseCanvasExecutionOptions {
  * which uses the stream/ endpoint instead of imagen/
  */
 function isNanoBananaModel(modelId: number | undefined, generationConfig: CanvasGenerationConfig[]): boolean {
-  if (!modelId) {
-    // Check default image model
-    const imgConfig = generationConfig.find((c) => c.generation_type === "image");
-    const defaultModel = imgConfig?.models?.find((m) => m.is_default) || imgConfig?.models?.[0];
-    return defaultModel?.model_id?.includes("image-preview") || defaultModel?.model_id?.includes("flash-image") || false;
-  }
-  for (const config of generationConfig) {
-    const model = config.models?.find((m) => m.id === modelId);
-    if (model) {
-      return model.model_id?.includes("image-preview") || model.model_id?.includes("flash-image") || false;
+  if (modelId) {
+    for (const config of generationConfig) {
+      const model = config.models?.find((m) => m.id === modelId);
+      if (model) {
+        return isNanoBananaModelId(model.model_id);
+      }
     }
   }
-  return false;
+  // Sin modelo elegido, o el elegido ya no está en el proyecto (retirado o
+  // quitado): el servidor usa el default del proyecto, así que la ruta
+  // (stream/ o imagen/) se decide por ese mismo default.
+  const imgConfig = generationConfig.find((c) => c.generation_type === "image");
+  const defaultModel = imgConfig?.models?.find((m) => m.is_default) || imgConfig?.models?.[0];
+  return isNanoBananaModelId(defaultModel?.model_id);
 }
 
 function updateNodeStatus(

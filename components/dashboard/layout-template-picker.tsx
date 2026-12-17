@@ -938,9 +938,9 @@ interface AiProposal {
   image_prompts?: { id: string; prompt: string }[];
 }
 
-// Costo aproximado por imagen del generador por defecto (Nano Banana 2, 1K).
+// Costo aproximado por imagen del generador por defecto (Nano Banana 3, 1K).
 // El costo real lo registra el server con el precio de la tabla `models`.
-const IMAGE_COST_HINT = 0.067;
+const IMAGE_COST_HINT = 0.0336;
 
 function proposalDefs(p: AiProposal): TemplateDefinition[] {
   return [p.definition, ...p.variants.map((v) => v.definition)];
