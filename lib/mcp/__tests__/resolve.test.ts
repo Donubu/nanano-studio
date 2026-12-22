@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { resolveModel, searchByName, type CatalogModel, type ModelOption } from "../resolve";
+
+const model = (id: number, display_name: string, model_id: string, is_default = false): ModelOption => ({ id, display_name, model_id, is_default, api_backend: "gemini" });
+const nb = model(2, "Nano Banana", "models/gemini-2.5-flash-image");
+const nb3 = model(246, "Nano Banana 3", "gemini-nano-banana-3");
+const pro = model(247, "Nano Banana Pro", "gemini-3-pro-image", true);
+const catalog: CatalogModel[] = [
+  { id: 1, model_id: "gemini-3-pro-image-preview", display_name: "Nano Banana Pro", is_obsolete: true, replaced_by: 247 },
+  { id: 2, model_id: nb.model_id, display_name: nb.display_name, is_obsolete: false, replaced_by: null },
+  { id: 231, model_id: "gemini-3.1-flash-image-preview", display_name: "Nano Banana 2", is_obsolete: true, replaced_by: 246 },
+  { id: 246, model_id: nb3.model_id, display_name: nb3.display_name, is_obsolete: false, replaced_by: null },
+  { id: 247, model_id: pro.model_id, display_name: pro.display_name, is_obsolete: false, replaced_by: null },
+  { id: 32, model_id: "imagen-4.0-ultra-generate-001", display_name: "Imagen 4 Ultra", is_obsolete: false, replaced_by: null },
+];
+
+describe("resolveModel", () => {
+  const enabled = [nb, nb3, pro];
+  it("usa el predeterminado si no se pide uno", () => {
+    expect(resolveModel(enabled, undefined, catalog)).toEqual({ model: pro });
+  });
+  it("encuentra por nombre, ignorando la resolución", () => {
+    expect(resolveModel(enabled, "nano banana pro 4k", catalog)).toEqual({ model: pro });
+    expect(resolveModel(enabled, "Nano Banana", catalog)).toEqual({ model: nb });
+    expect(resolveModel(enabled, "246", catalog)).toEqual({ model: nb3 });
+  });
+  it("un modelo retirado usa su reemplazo y lo avisa", () => {
+    const r = resolveModel(enabled, "nano banana 2", catalog);
+    expect(r).toMatchObject({ model: nb3 });
+    expect((r as { note: string }).note).toContain("Nano Banana 3");
+  });
+  it("no cambia de modelo si el reemplazo no está habilitado", () => {
+    const r = resolveModel([nb, pro], "nano banana 2", catalog);
+    expect((r as { error: string }).error).toContain("Nano Banana 3, que no está habilitado");
+  });
+  it("explica un modelo no habilitado, ambiguo o desconocido", () => {
+    expect((resolveModel(enabled, "Imagen 4 Ultra", catalog) as { error: string }).error).toContain("no está habilitado");
+    expect((resolveModel(enabled, "banana", catalog) as { error: string }).error).toContain("más de un modelo");
+    expect((resolveModel(enabled, "dall-e", catalog) as { error: string }).error).toContain("No encontré");
+  });
+});
+
+describe("searchByName", () => {
+  const projects = [
+    { t: "Cápsulas GNL", c: "Lipigas" },
+    { t: "Gráfica libro", c: "Lipigas" },
+    { t: "Día a día", c: "Enaco" },
+  ];
+  const find = (q: string) => searchByName(projects, q, (p) => [p.t, `${p.c} ${p.t}`]).map((p) => p.t);
+  it("combina cliente y proyecto sin importar tildes ni orden", () => {
+    expect(find("proyecto de Lipigas grafica libro")).toEqual(["Gráfica libro"]);
+    expect(find("libro lipigas")).toEqual(["Gráfica libro"]);
+    expect(find("lipigas")).toHaveLength(2);
+    expect(find("caps")).toEqual(["Cápsulas GNL"]);
+    expect(find("soprole")).toEqual([]);
+  });
+});

@@ -32,6 +32,7 @@ interface GenerationRow extends RowDataPacket {
   content_type: string | null;
   model_content: string | null;
   model_thought: string | null;
+  prompt_message_id: number | null;
   created_at: string;
   deleted_at: string | null;
 }
@@ -140,6 +141,7 @@ export async function GET(
         m.content_type,
         m.content as model_content,
         m.thought as model_thought,
+        m.prompt_message_id,
         m.created_at,
         m.deleted_at
       FROM messages m
@@ -155,10 +157,14 @@ export async function GET(
 
     // Resolve user message content/id in JS instead of correlated subqueries
     // userMessages is sorted by id ASC, so we can binary search for the previous user message
-    const resolveUserMessage = (modelMessageId: number, modelContent: string | null) => {
+    const userMessageById = new Map(userMessages.map((m) => [m.id as number, m as { id: number; content: string }]));
+    const resolveUserMessage = (modelMessageId: number, modelContent: string | null, promptMessageId: number | null) => {
       if (modelContent && modelContent.startsWith('Archivo subido:')) {
         return { content: modelContent, userMessageId: null };
       }
+      // Generaciones en paralelo (MCP): el mensaje de origen viene guardado.
+      const linked = promptMessageId ? userMessageById.get(promptMessageId) : undefined;
+      if (linked) return { content: linked.content, userMessageId: linked.id };
       // Find the last user message with id < modelMessageId
       let lastUserMsg: { id: number; content: string } | null = null;
       for (let i = userMessages.length - 1; i >= 0; i--) {
@@ -193,7 +199,7 @@ export async function GET(
 
     // Fetch reference images for user messages
     const userMessageIds = [...new Set(
-      rows.map(r => resolveUserMessage(r.id, r.content).userMessageId).filter(Boolean) as number[]
+      rows.map(r => resolveUserMessage(r.id, r.content, r.prompt_message_id).userMessageId).filter(Boolean) as number[]
     )];
     let refImageMap: Record<number, {url: string, mime_type: string | null}[]> = {};
 
@@ -222,7 +228,7 @@ export async function GET(
     }
 
     const generations = rows.map(row => {
-      const resolved = resolveUserMessage(row.id, row.content);
+      const resolved = resolveUserMessage(row.id, row.content, row.prompt_message_id);
       return {
       type: row.video_url ? "video" as const
         : row.content_type === "video" ? "video" as const

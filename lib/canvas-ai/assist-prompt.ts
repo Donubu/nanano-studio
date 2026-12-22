@@ -13,7 +13,7 @@ import {
 } from "./assist-plan";
 import { baseHandleId } from "@/components/canvas/lib/canvas-types";
 
-const TYPE_DOCS: Record<string, string> = {
+export const TYPE_DOCS: Record<string, string> = {
   text: "IA de texto (Gemini). Campo prompt. Su salida de texto alimenta a otros nodos. output_as_prompt=true hace que entregue un prompt limpio para el nodo siguiente (útil cuando escribe prompts de imagen o video).",
   "text-practicante": "Agente Practicante (conoce marcas y clientes). Campo prompt. Salida de texto como el nodo text.",
   image: "IA de imagen. Campo prompt. Opciones: aspect_ratio, resolution (1K/2K/4K), number_of_images (1-4), negative_prompt. Recibe referencias visuales por la entrada reference.",
@@ -31,7 +31,7 @@ const TYPE_DOCS: Record<string, string> = {
   scene: "Escena generada por un Guión (no se crea ni se edita aquí; sí se puede conectar a image/video/text).",
 };
 
-const INPUT_DOCS: Record<string, string> = {
+export const INPUT_DOCS: Record<string, string> = {
   prompt: "el texto de salida se antepone al prompt propio del nodo destino",
   reference: "imagen de referencia visual (varias permitidas)",
   first_frame: "primer cuadro del video",
@@ -49,7 +49,7 @@ const INPUT_DOCS: Record<string, string> = {
   gallery_images: "imágenes que se suman a una galería, o que el guion manda como referencia a lo que genera cada escena (varias)",
 };
 
-function connectionManual(): string {
+export function connectionManual(): string {
   const byHandle = new Map<string, string>();
   for (const [kind, handle] of Object.entries(INPUT_KINDS)) byHandle.set(handle, kind);
   const lines = new Map<string, Set<string>>();

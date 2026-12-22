@@ -5,7 +5,6 @@ import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { closeController } from "@/lib/sse-close";
 import {
   generateMusic,
-  convertMusicPcmToMp3,
   isMusicConfigured,
   validateMusicConfig,
   buildMusicPromptSummary,
@@ -13,7 +12,6 @@ import {
 } from "@/lib/google-ai-music";
 import { uploadMusicToS3, generateMusicFileName, isS3Configured } from "@/lib/s3";
 import { generateConversationTitle, Labels as AILabels } from "@/lib/google-ai";
-import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import type { MusicGenerationSettings, WeightedPrompt } from "@/types/music";
 
 interface ConversationRow extends RowDataPacket {
@@ -28,7 +26,6 @@ interface ConversationRow extends RowDataPacket {
   supports_music_generation: boolean;
   project_name: string | null;
   client_name: string | null;
-  cost_music_per_minute: number;
   // Music settings from conversation
   music_prompts: string | null;
   music_bpm: number;
@@ -83,8 +80,7 @@ export async function POST(
 
     // Obtener conversacion con configuracion de musica
     const [conversations] = await pool.execute<ConversationRow[]>(
-      `SELECT c.*, m.model_id as model_model_id, m.supports_music_generation, p.title as project_name, cl.name as client_name,
-              m.cost_music_per_minute
+      `SELECT c.*, m.model_id as model_model_id, m.supports_music_generation, p.title as project_name, cl.name as client_name
        FROM conversations c
        JOIN models m ON c.model_id = m.id
        LEFT JOIN projects p ON c.project_id = p.id
@@ -116,24 +112,21 @@ export async function POST(
       });
     }
 
-    // Get cost from project config if available
-    let effectiveCostMusicPerMinute = Number(conversation.cost_music_per_minute) || 0;
+    // Modelo: el predeterminado de música del proyecto; sin proyecto, el de la conversación
+    let musicModelId = conversation.model_model_id;
 
     if (conversation.project_id) {
       const [projectModels] = await pool.execute<RowDataPacket[]>(`
-        SELECT
-          m.cost_music_per_minute
+        SELECT m.model_id
         FROM project_generation_models pgm
         JOIN models m ON pgm.model_id = m.id
         JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
         WHERE pgm.project_id = ? AND pgm.generation_type = 'music' AND pgc.is_enabled = 1
-        ORDER BY pgm.sort_order ASC
+        ORDER BY pgm.is_default DESC, pgm.sort_order ASC
         LIMIT 1
       `, [conversation.project_id]);
 
-      if (projectModels.length > 0) {
-        effectiveCostMusicPerMinute = Number(projectModels[0].cost_music_per_minute) || effectiveCostMusicPerMinute;
-      }
+      if (projectModels.length > 0) musicModelId = projectModels[0].model_id;
     }
 
     // Build settings: merge request settings over conversation defaults
@@ -223,9 +216,10 @@ export async function POST(
 
           console.log(`\n========== [MUSIC GENERATION REQUEST] ==========`);
           console.log("Prompts:", settings.prompts.map(p => `"${p.text}" (${p.weight})`).join(", "));
+          console.log("Model:", musicModelId);
           console.log("BPM:", settings.bpm, "| Duration:", settings.duration, "s");
           console.log("Density:", settings.density, "| Brightness:", settings.brightness);
-          console.log("Scale:", settings.scale, "| Guidance:", settings.guidance);
+          console.log("Scale:", settings.scale);
           console.log("Mode:", settings.generationMode);
           console.log("Mute bass:", settings.muteBass, "| Mute drums:", settings.muteDrums);
           console.log("Only bass+drums:", settings.onlyBassAndDrums);
@@ -241,16 +235,8 @@ export async function POST(
             });
           };
 
-          const generatedMusic = await generateMusic(settings, onProgress);
-
-          // Convert PCM to MP3
-          sendEvent({
-            type: "progress",
-            status: "converting",
-            message: "Convirtiendo a MP3...",
-          });
-
-          const mp3Buffer = await convertMusicPcmToMp3(generatedMusic.data);
+          const generatedMusic = await generateMusic(settings, onProgress, musicModelId);
+          const mp3Buffer = generatedMusic.data;
 
           // Upload to S3 (permanent)
           sendEvent({
@@ -266,26 +252,7 @@ export async function POST(
             "audio/mpeg"
           );
 
-          // Calculate cost
-          const durationMinutes = generatedMusic.duration / 60;
-          const estimatedCost = calculateEstimatedCost(
-            {
-              cost_input_per_million: 0,
-              cost_output_per_million: 0,
-              cost_image_1k: 0,
-              cost_image_2k: 0,
-              cost_image_4k: 0,
-              cost_video_per_second: 0,
-              cost_music_per_minute: effectiveCostMusicPerMinute,
-            },
-            {
-              tokensInput: 0,
-              tokensOutput: 0,
-              imageGenerated: false,
-              imageSize: null,
-              musicMinutes: durationMinutes,
-            }
-          );
+          const estimatedCost = generatedMusic.costUsd;
 
           // Update placeholder message with actual music data
           await pool.execute(

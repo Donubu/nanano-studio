@@ -10,7 +10,7 @@ Multi-provider AI generation platform for text, images, video, audio, and music.
 - **Queue**: BullMQ + Redis for async generation jobs
 - **Storage**: Google Cloud Storage for generated files (public `storage.googleapis.com` URLs). NOTE: `lib/s3.ts` keeps S3-named exports (`uploadToS3`, etc.) for compatibility but uses `@google-cloud/storage` internally. Auth via `GOOGLE_APPLICATION_CREDENTIALS` (service account JSON)
 - **AI Providers**:
-  - Google Gemini API / Vertex AI (text streaming, Imagen 4 images, VEO video, Chirp 3 HD TTS, Lyria music)
+  - Google Gemini API / Vertex AI (text streaming, Imagen 4 images, VEO video, Chirp 3 HD TTS, Lyria 4 music). VEO 3.1 solo existe en Vertex desde 2026-10-22 (`api_backend='vertex'`)
   - Google Gemini Omni (`api_backend='omni'`, video via interactions API — `lib/omni-video.ts`)
   - xAI Grok (Grok Imagine Video), Kling (v3 Omni / v2.6), OpenRouter (ByteDance Seedance 2.5 / 2.0 Fast — caps y pricing por modelo en `lib/openrouter-video-caps.ts`)
 - **UI**: Tailwind CSS, Radix UI primitives, Lucide icons
@@ -86,7 +86,7 @@ lib/
   google-ai-imagen.ts     # Imagen image generation
   google-ai-video.ts      # VEO video generation
   google-ai-audio.ts      # TTS audio generation
-  google-ai-music.ts      # Lyria music generation
+  google-ai-music.ts      # Música con Lyria 4 (interactions API; tempo/escala/duración van en el prompt, precio fijo por canción)
   google-cloud-tts.ts     # Google Cloud TTS (Chirp 3 HD)
   omni-video.ts           # Gemini Omni video (interactions API)
   xai-video.ts            # xAI Grok video generation
@@ -183,6 +183,12 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - Timezone: `America/Santiago` (-03:00)
 - Body size limit: 50MB (middleware + server actions)
 - Env files: `.env.local` (dev), `.env.production` (mirror of production values — the live env vars are defined in the Coolify UI), `.env.gcp` / `.env.private` (legacy, outdated — do not trust for current infra)
+
+## Servidor MCP (usar Puerto Studio desde Claude)
+- `POST /api/mcp` (Streamable HTTP sin sesión, en el contenedor `web`), con OAuth propio sobre el login de Google (`lib/mcp/oauth.ts`, `/api/oauth/*`, `/.well-known/oauth-*`, página `/oauth/authorize`). Los usuarios lo conectan desde `/conectar` ("Conectar con Claude" en el menú de la cuenta). Detalle en `docs/mcp.md`.
+- Herramientas en `lib/mcp/server.ts`; cubren todos los tipos de conversación. Generan llamando a las rutas de siempre por loopback (`app-client.ts`), como el usuario; los permisos por proyecto se verifican en `access.ts` porque varias rutas no lo hacen.
+- Cada generación es un trabajo en `mcp_jobs` (migración 142), porque Claude corta una llamada a los 4 minutos. `messages.prompt_message_id` guarda el prompt de cada resultado cuando se generan varios en paralelo.
+- La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
 
 ## Canvas — asistente IA ("Pídele a la IA")
 - Barra en la parte inferior del canvas (`components/canvas/canvas-ai-bar.tsx`). `POST /api/conversations/[id]/canvas/ai/assist` recibe el pedido + un snapshot compacto del canvas y llama a Gemini (`CANVAS_AI_ASSIST_MODEL`, default `gemini-3.8-flash`) vía `lib/production/gemini-json.ts`. Devuelve un plan validado, NO escribe el canvas.

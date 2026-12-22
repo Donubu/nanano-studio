@@ -13,12 +13,10 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import {
+  MUSIC_DURATION,
   MUSIC_SCALES,
-  MUSIC_GENERATION_MODES,
   type MusicGenerationSettings,
-  type WeightedPrompt,
   type MusicScale,
-  type MusicGenerationMode,
 } from "@/types/music";
 
 interface MusicSettingsProps {
@@ -151,55 +149,34 @@ export function MusicSettings({
             </div>
             <Slider
               value={[settings.duration]}
-              min={10}
-              max={120}
+              min={MUSIC_DURATION.min}
+              max={MUSIC_DURATION.max}
               step={5}
               onValueChange={(v) => onChange({ duration: v[0] })}
               disabled={disabled || isGenerating}
             />
             <div className="flex justify-between text-[10px] text-muted-foreground">
-              <span>10s</span>
-              <span>120s</span>
+              <span>{MUSIC_DURATION.min}s</span>
+              <span>{MUSIC_DURATION.max}s</span>
             </div>
           </div>
         </div>
 
-        {/* Scale + Mode side by side */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium text-muted-foreground">Escala</Label>
-            <select
-              value={settings.scale}
-              onChange={(e) => onChange({ scale: e.target.value as MusicScale })}
-              disabled={disabled || isGenerating}
-              className="w-full text-sm bg-background border border-input rounded-md px-2.5 py-1.5"
-            >
-              {MUSIC_SCALES.map((scale) => (
-                <option key={scale.id} value={scale.id}>
-                  {scale.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium text-muted-foreground">Modo</Label>
-            <div className="flex gap-1.5">
-              {MUSIC_GENERATION_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  onClick={() => onChange({ generationMode: mode.id as MusicGenerationMode })}
-                  disabled={disabled || isGenerating}
-                  className={`flex-1 px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                    settings.generationMode === mode.id
-                      ? "bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/40"
-                      : "bg-muted text-muted-foreground border border-transparent hover:border-border"
-                  }`}
-                >
-                  {mode.name}
-                </button>
-              ))}
-            </div>
-          </div>
+        {/* Escala */}
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium text-muted-foreground">Escala</Label>
+          <select
+            value={settings.scale}
+            onChange={(e) => onChange({ scale: e.target.value as MusicScale })}
+            disabled={disabled || isGenerating}
+            className="w-full text-sm bg-background border border-input rounded-md px-2.5 py-1.5"
+          >
+            {MUSIC_SCALES.map((scale) => (
+              <option key={scale.id} value={scale.id}>
+                {scale.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Advanced Settings */}
@@ -246,26 +223,6 @@ export function MusicSettings({
                   <span>Oscuro</span>
                   <span>Brillante</span>
                 </div>
-              </div>
-            </div>
-
-            {/* Guidance */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-medium text-muted-foreground">Guia</Label>
-                <span className="text-xs font-mono text-muted-foreground">{settings.guidance.toFixed(1)}</span>
-              </div>
-              <Slider
-                value={[settings.guidance]}
-                min={1}
-                max={6}
-                step={0.5}
-                onValueChange={(v) => onChange({ guidance: v[0] })}
-                disabled={disabled || isGenerating}
-              />
-              <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>Libre (1)</span>
-                <span>Estricto (6)</span>
               </div>
             </div>
 

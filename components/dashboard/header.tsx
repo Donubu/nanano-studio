@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { LogOut, ChevronDown, Sun, Moon, Monitor } from "lucide-react";
+import { LogOut, Plug, ChevronDown, Sun, Moon, Monitor } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 
@@ -117,6 +117,12 @@ export function Header() {
 
             <DropdownMenuSeparator />
 
+            <DropdownMenuItem asChild className="cursor-pointer">
+              <a href="/conectar">
+                <Plug className="mr-2 h-4 w-4" />
+                Conectar con Claude
+              </a>
+            </DropdownMenuItem>
             <DropdownMenuItem
               className="text-red-400 cursor-pointer focus:text-red-400"
               onClick={() => signOut({ callbackUrl: "/login" })}

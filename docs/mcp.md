@@ -1,0 +1,40 @@
+# Servidor MCP de Puerto Studio
+
+Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear conversaciones de cualquier tipo, generar y armar canvas. Los usuarios lo conectan desde **Conectar con Claude** en el menú de su cuenta (`/conectar`).
+
+## Cómo funciona
+
+- **Endpoint**: `POST {NEXTAUTH_URL}/api/mcp`, Streamable HTTP sin sesión (`app/api/mcp/route.ts`). Corre en el contenedor `web`; no hay servicio nuevo.
+- **Autenticación**: OAuth 2.1 propio sobre el login de Google (`lib/mcp/oauth.ts`, rutas `/api/oauth/*`, `/.well-known/oauth-*` y la página `/oauth/authorize`). Registro dinámico de clientes, PKCE S256. Solo se puede volver a claude.ai, claude.com o una app local; otros hosts se agregan en `MCP_OAUTH_REDIRECT_HOSTS` (separados por coma). El token de acceso dura 1 hora; el de renovación rota, y si uno ya usado reaparece se corta la conexión. En la BD solo quedan hashes.
+- **Permisos**: Claude actúa como el usuario. `lib/mcp/access.ts` verifica en cada llamada que vea ese proyecto o conversación. Un usuario bloqueado pierde el acceso al instante.
+- **Generar**: `lib/mcp/app-client.ts` llama a las mismas rutas de la app por `127.0.0.1:$PORT`, así cuotas, costos e historial son los de siempre.
+- **Trabajos**: cada generación queda en `mcp_jobs` y sigue aunque Claude deje de esperar (Claude corta a los 4 minutos). `ver_trabajo` consulta el avance. Si el contenedor se reinicia a mitad, el trabajo queda como interrumpido.
+- **Canvas**: `lib/mcp/canvas.ts` usa el plan validado del asistente (`buildAssistPlan`) y el mismo núcleo de ejecución que el navegador (`components/canvas/lib/execution-core.ts`). Los canvas abiertos se actualizan en vivo.
+
+## Herramientas
+
+| Herramienta | Qué hace |
+|---|---|
+| `listar_proyectos`, `ver_proyecto` | Proyectos visibles; modelos habilitados y conversaciones recientes |
+| `listar_conversaciones`, `ver_conversacion`, `crear_conversacion` | Todos los tipos: texto, imagen, video, audio, musica, estudio, canvas |
+| `enviar_mensaje` | Texto (chat con historial, o suelto en Estudio) |
+| `generar_imagenes` | Hasta 12 por llamada, cada una con su modelo, proporción, resolución y referencias |
+| `generar_videos` | Hasta 4 por llamada, con primer/último cuadro o referencias |
+| `generar_audio`, `generar_musica` | Voz (Gemini o Chirp) y música |
+| `ver_trabajo`, `ver_imagen` | Avance de una generación; mirar una imagen |
+| `guia_canvas`, `ver_canvas`, `editar_canvas`, `ejecutar_canvas` | Armar un canvas y generarlo |
+
+Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones.
+
+## Fuera de esta versión
+
+- "Leer guion" de un nodo Guión (se hace en la app).
+- Subir archivos locales: las imágenes entran por URL o por id.
+
+## Pendiente de comprobar
+
+- Que la extensión Claude in Chrome use conectores personalizados: no está confirmado en la documentación de Anthropic.
+
+## Desarrollo
+
+`npm run dev` y agregar `{NEXTAUTH_URL}/api/mcp` como conector (Claude necesita que la dirección sea pública). Tests: `npx vitest run lib/mcp`.

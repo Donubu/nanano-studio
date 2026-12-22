@@ -1,0 +1,108 @@
+// Resolver proyectos y modelos por como los nombra una persona ("lipigas
+// gráfica libro", "nano banana pro"). Puro, con tests.
+
+export function normalize(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, " ")
+    .trim();
+}
+
+function tokens(text: string): string[] {
+  return normalize(text).split(" ").filter(Boolean);
+}
+
+const STOPWORDS = new Set(["de", "del", "la", "el", "los", "las", "proyecto", "cliente", "para", "en", "y"]);
+
+/**
+ * Los elementos cuyo nombre contiene TODAS las palabras del pedido (una
+ * palabra también calza con el comienzo de otra: "caps" → "cápsulas"). Si
+ * alguno es exactamente eso, solo los exactos.
+ */
+export function searchByName<T>(items: T[], query: string, nameOf: (item: T) => string[]): T[] {
+  const q = normalize(query);
+  if (!q) return items;
+  const exact = items.filter((it) => nameOf(it).some((n) => normalize(n) === q));
+  if (exact.length > 0) return exact;
+  const words = tokens(query).filter((w) => !STOPWORDS.has(w));
+  if (words.length === 0) return [];
+  return items.filter((it) => {
+    const own = tokens(nameOf(it).join(" "));
+    return words.every((w) => own.some((o) => o === w || (w.length >= 3 && o.startsWith(w))));
+  });
+}
+
+export interface ModelOption {
+  id: number;
+  model_id: string;
+  display_name: string;
+  label?: string | null;
+  is_default: boolean;
+  api_backend: string | null;
+}
+
+export interface CatalogModel {
+  id: number;
+  model_id: string;
+  display_name: string;
+  is_obsolete: boolean;
+  replaced_by: number | null;
+}
+
+export type ModelResolution = { model: ModelOption; note?: string } | { error: string };
+
+function namesOf(m: ModelOption): string[] {
+  return [m.display_name, m.model_id, m.model_id.replace(/^models\//, ""), m.label ?? ""].filter(Boolean);
+}
+
+function listNames(models: ModelOption[]): string {
+  return models.map((m) => `${m.display_name}${m.is_default ? " (predeterminado)" : ""}`).join(", ");
+}
+
+/**
+ * Modelo del proyecto que corresponde a lo pedido. Nunca cambia de modelo en
+ * silencio: si el pedido fue reemplazado por otro, lo dice en `note`; si no
+ * está habilitado o es ambiguo, devuelve un error con las opciones.
+ */
+export function resolveModel(enabled: ModelOption[], query: string | number | undefined, catalog: CatalogModel[]): ModelResolution {
+  if (enabled.length === 0) return { error: "El proyecto no tiene modelos habilitados para este tipo de generación." };
+  const fallback = enabled.find((m) => m.is_default) ?? enabled[0];
+  if (query === undefined || String(query).trim() === "") return { model: fallback };
+
+  const raw = String(query).trim();
+  if (/^\d+$/.test(raw)) {
+    const byId = enabled.find((m) => m.id === Number(raw));
+    if (byId) return { model: byId };
+  }
+  // "nano banana pro 4k": la resolución no es parte del nombre del modelo.
+  const name = raw.replace(/\b(1k|2k|4k|480p|720p|1080p)\b/gi, " ").trim() || raw;
+  const q = normalize(name);
+  const available = `Habilitados en el proyecto: ${listNames(enabled)}.`;
+
+  const exact = enabled.find((m) => namesOf(m).some((n) => normalize(n) === q));
+  if (exact) return { model: exact };
+
+  const known = catalog.filter((m) => normalize(m.display_name) === q || normalize(m.model_id) === q);
+  const retired = known.find((m) => m.is_obsolete && m.replaced_by !== null);
+  if (retired) {
+    // Sigue la cadena de reemplazos hasta el vigente.
+    let next = catalog.find((m) => m.id === retired.replaced_by);
+    for (let i = 0; next?.is_obsolete && next.replaced_by !== null && i < 10; i++) {
+      const id: number = next.replaced_by;
+      next = catalog.find((m) => m.id === id);
+    }
+    const replacement = next && enabled.find((m) => m.id === next.id);
+    if (replacement) {
+      return { model: replacement, note: `${retired.display_name} ya no está disponible: lo reemplazó ${replacement.display_name}, que es el que se usa.` };
+    }
+    return { error: `${retired.display_name} ya no está disponible${next ? ` (lo reemplazó ${next.display_name}, que no está habilitado en este proyecto)` : ""}. ${available}` };
+  }
+  if (known.length > 0) return { error: `${known[0].display_name} existe pero no está habilitado en este proyecto. ${available}` };
+
+  const partial = searchByName(enabled, name, namesOf);
+  if (partial.length === 1) return { model: partial[0] };
+  if (partial.length > 1) return { error: `"${raw}" puede ser más de un modelo: ${listNames(partial)}. Indica cuál.` };
+  return { error: `No encontré el modelo "${raw}". ${available}` };
+}

@@ -4,7 +4,30 @@ import { NextResponse } from "next/server";
 
 const { auth } = NextAuth(authConfig);
 
+// Servidor MCP: se autentica con su propio token (ver lib/mcp/oauth.ts). La
+// página /oauth/authorize SÍ exige sesión, por eso no está acá.
+const MCP_PUBLIC_PATHS = new Set(["/api/mcp", "/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]);
+
+function isMcpPublicPath(path: string): boolean {
+  return (
+    MCP_PUBLIC_PATHS.has(path) ||
+    path.startsWith("/.well-known/oauth-protected-resource") ||
+    path.startsWith("/.well-known/oauth-authorization-server")
+  );
+}
+
+// Login que vuelve a la página pedida. Solo autorizar y conectar: las demás
+// siguen volviendo al inicio.
+function loginUrl(req: { nextUrl: { pathname: string; search: string }; url: string }): URL {
+  const url = new URL("/login", req.url);
+  const { pathname, search } = req.nextUrl;
+  if (pathname === "/oauth/authorize" || pathname === "/conectar") url.searchParams.set("callbackUrl", pathname + search);
+  return url;
+}
+
 export default auth((req) => {
+  if (isMcpPublicPath(req.nextUrl.pathname)) return NextResponse.next();
+
   const token = req.auth;
   const isLoggedIn = !!token;
   const isLoginPage = req.nextUrl.pathname === "/login";
@@ -43,12 +66,12 @@ export default auth((req) => {
   if (!isLoginPage && (!isLoggedIn || hasIncompleteSession)) {
     // Clear the broken session cookie and redirect to login
     if (hasIncompleteSession) {
-      const response = NextResponse.redirect(new URL("/login", req.url));
+      const response = NextResponse.redirect(loginUrl(req));
       response.cookies.delete("authjs.session-token");
       response.cookies.delete("__Secure-authjs.session-token");
       return response;
     }
-    return NextResponse.redirect(new URL("/login", req.url));
+    return NextResponse.redirect(loginUrl(req));
   }
 
   // Módulo de producción apagado (sin NEXT_PUBLIC_PRODUCTION_ENABLED=1): sus

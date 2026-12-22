@@ -44,15 +44,19 @@ export interface WeightedPrompt {
 // CONFIGURATION
 // =====================================
 
+// Lyria 4 llega a unos 5 minutos.
+export const MUSIC_DURATION = { min: 10, max: 300 } as const;
+
 export interface MusicGenerationSettings {
   prompts: WeightedPrompt[];
   bpm: number; // 60-200
   density: number; // 0.0-1.0
   brightness: number; // 0.0-1.0
   scale: MusicScale;
+  // Sin efecto desde Lyria 4 (se conserva por las configuraciones guardadas).
   guidance: number; // 1.0-6.0
-  generationMode: MusicGenerationMode;
-  duration: number; // seconds, 10-120
+  generationMode: MusicGenerationMode; // sin efecto desde Lyria 4
+  duration: number; // segundos, ver MUSIC_DURATION
   muteBass: boolean;
   muteDrums: boolean;
   onlyBassAndDrums: boolean;
@@ -80,7 +84,7 @@ export interface GeneratedMusic {
   data: Buffer;
   mimeType: string;
   duration: number; // seconds
-  sampleRate: number;
+  costUsd: number; // precio fijo por canción
 }
 
 // =====================================
@@ -220,8 +224,8 @@ export function validateMusicSettings(settings: Partial<MusicGenerationSettings>
     errors.push("Guía debe estar entre 1 y 6");
   }
 
-  if (settings.duration !== undefined && (settings.duration < 10 || settings.duration > 120)) {
-    errors.push("Duración debe estar entre 10 y 120 segundos");
+  if (settings.duration !== undefined && (settings.duration < MUSIC_DURATION.min || settings.duration > MUSIC_DURATION.max)) {
+    errors.push(`Duración debe estar entre ${MUSIC_DURATION.min} y ${MUSIC_DURATION.max} segundos`);
   }
 
   return errors;

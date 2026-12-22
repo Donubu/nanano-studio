@@ -24,7 +24,7 @@ import {
     ChevronDown,
     ChevronRight,
     Settings,
-    LogOut,
+    LogOut, Plug,
     Archive,
     Loader2,
     PanelLeftClose,
@@ -3762,6 +3762,12 @@ export function ChatInterface() {
                                     </div>
                                 </div>
                                 <DropdownMenuSeparator className="bg-border/50"/>
+                                <DropdownMenuItem asChild className="cursor-pointer">
+                                    <a href="/conectar">
+                                        <Plug className="mr-2 h-4 w-4"/>
+                                        Conectar con Claude
+                                    </a>
+                                </DropdownMenuItem>
                                 <DropdownMenuItem
                                     onClick={() => signOut({callbackUrl: "/login"})}
                                     className="text-red-400 focus:text-red-400 cursor-pointer"

@@ -115,6 +115,10 @@ export function initCollabServer(httpServer: HTTPServer): SocketIOServer | null 
     // Canvas namespace
     const canvasNsp = io.of("/canvas");
 
+    // Las API routes (mismo proceso) emiten por acá a los canvas abiertos:
+    // ver lib/canvas-socket.ts. Espejo de server.custom.ts (dev).
+    (globalThis as unknown as { __canvasIo?: typeof canvasNsp }).__canvasIo = canvasNsp;
+
     // Auth middleware — uses auth data sent by client from session
     canvasNsp.use(async (socket, next) => {
       const auth = socket.handshake.auth || {};

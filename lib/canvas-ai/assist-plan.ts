@@ -156,6 +156,8 @@ export interface AssistPlan {
   relayout: boolean;
   // Personajes a los que aplicar "Generar etapas" después del plan.
   materializeCharacterIds: string[];
+  // ref que puso quien pidió el plan → id real del nodo creado.
+  refs: Record<string, string>;
   warnings: string[];
 }
 
@@ -216,6 +218,7 @@ export function buildAssistPlan(
     removeEdgeIds: [],
     relayout: response.relayout === "all",
     materializeCharacterIds: [],
+    refs: {},
     warnings,
   };
 
@@ -603,6 +606,7 @@ export function buildAssistPlan(
     }
   }
 
+  plan.refs = Object.fromEntries(refToId);
   return plan;
 }
 

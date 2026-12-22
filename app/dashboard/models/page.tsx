@@ -464,7 +464,7 @@ export default function ModelsPage() {
                   <label className="text-sm font-medium">Model ID *</label>
                   <Input
                     type="text"
-                    placeholder="models/gemini-2.5-flash"
+                    placeholder="gemini-3.8-flash"
                     value={formData.model_id}
                     onChange={(e) =>
                       setFormData({ ...formData, model_id: e.target.value })

@@ -1,58 +1,44 @@
-import { GoogleGenAI, type LiveMusicServerMessage, type LiveMusicGenerationConfig, MusicGenerationMode, Scale } from "@google/genai";
 import { spawn } from "child_process";
-import type { MusicGenerationSettings, GeneratedMusic, MusicGenerationStatus, WeightedPrompt } from "@/types/music";
+import {
+  MUSIC_DURATION,
+  type GeneratedMusic,
+  type MusicGenerationSettings,
+  type MusicGenerationStatus,
+  type WeightedPrompt,
+} from "@/types/music";
 
-// ============================================
-// CLIENT SETUP (Gemini API only, v1alpha for Lyria)
-// ============================================
+/**
+ * Generación de música con Lyria 4 (interactions API de Gemini).
+ *
+ * POST https://generativelanguage.googleapis.com/v1beta/interactions
+ *
+ * Reemplaza a lyria-realtime-exp (WebSocket), que Google apagó el 2026-12-15.
+ * Una petición = una canción completa, a precio fijo. La API no tiene campos
+ * de tempo, escala, densidad ni duración: todo va escrito en el prompt
+ * (buildLyriaPrompt). Devuelve MP3 estéreo de 48 kHz y 192 kbps constantes.
+ *
+ * fetch crudo como en omni-video.ts: el SDK instalado no tipea esta API.
+ */
 
-let musicClient: GoogleGenAI | null = null;
+const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const API_REVISION = "2026-05-20";
+const DEFAULT_MUSIC_MODEL = "lyria-4";
+const REQUEST_TIMEOUT_MS = 5 * 60_000;
+const MP3_BYTES_PER_SECOND = 192_000 / 8;
+// Lyria 4 no hace piezas de menos de ~45 s: las más cortas se recortan.
+const LYRIA_MIN_SECONDS = 45;
+// Diferencia que se tolera sin recortar, para no cortar un final natural.
+const TRIM_TOLERANCE_S = 5;
 
-function getClient(): GoogleGenAI {
-  if (!musicClient) {
-    musicClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      vertexai: false,
-      httpOptions: { apiVersion: "v1alpha", timeout: 300000 },
-    });
-  }
-  return musicClient;
-}
-
-const LYRIA_MODEL = "models/lyria-realtime-exp";
-const LYRIA_SAMPLE_RATE = 44100;
-const LYRIA_CHANNELS = 2; // stereo
-const LYRIA_BITS_PER_SAMPLE = 16;
-const LYRIA_BYTES_PER_SECOND = LYRIA_SAMPLE_RATE * LYRIA_CHANNELS * (LYRIA_BITS_PER_SAMPLE / 8); // 176400 bytes/sec
-
-// ============================================
-// RETRY CONFIG
-// ============================================
-
-const RETRY_CONFIG = {
-  maxRetries: 2,
-  initialDelayMs: 5000,
-  maxDelayMs: 30000,
-  backoffMultiplier: 2,
+// USD por canción (ai.google.dev/gemini-api/docs/pricing, 2026-12-22).
+const PRICE_PER_SONG: Record<string, number> = {
+  "lyria-4": 0.1,
+  "lyria-3.5": 0.08,
 };
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const RETRY_CONFIG = { maxRetries: 2, initialDelayMs: 5000, maxDelayMs: 30000, backoffMultiplier: 2 };
 
-function isRetriableError(error: unknown): boolean {
-  if (error && typeof error === "object") {
-    const errorObj = error as { status?: number; code?: number; message?: string };
-    if (errorObj.status === 429 || errorObj.status === 503 || errorObj.status === 500) return true;
-    if (errorObj.code === 429 || errorObj.code === 503 || errorObj.code === 500) return true;
-    const message = errorObj.message?.toLowerCase() || "";
-    if (message.includes("resource_exhausted") || message.includes("rate limit") ||
-        message.includes("quota") || message.includes("429") || message.includes("503")) return true;
-  }
-  return false;
-}
-
-// ============================================
-// PROGRESS CALLBACK
-// ============================================
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface MusicGenerationProgress {
   status: MusicGenerationStatus;
@@ -60,262 +46,171 @@ export interface MusicGenerationProgress {
   percent?: number;
 }
 
+class LyriaError extends Error {
+  constructor(message: string, readonly retriable: boolean) {
+    super(message);
+  }
+}
+
 // ============================================
-// MUSIC GENERATION VIA LIVE MUSIC API
+// PROMPT
 // ============================================
 
-/**
- * Genera musica instrumental usando Google Lyria via Live Music API (WebSocket).
- * Acumula chunks PCM hasta alcanzar la duracion deseada, luego cierra la conexion.
- */
+function level(value: number, low: string, high: string): string | null {
+  if (value <= 0.2) return `very ${low}`;
+  if (value <= 0.4) return low;
+  if (value >= 0.8) return `very ${high}`;
+  if (value >= 0.6) return high;
+  return null; // al medio: decide el modelo
+}
+
+/** "E_FLAT_MAJOR_C_MINOR" → "E flat major or C minor" */
+function scaleName(id: string): string {
+  return id
+    .replace("_MAJOR_", " major or ")
+    .replace("_MINOR", " minor")
+    .replaceAll("_FLAT", " flat");
+}
+
+/** Pasa los controles del panel a las instrucciones que entiende Lyria. */
+export function buildLyriaPrompt(settings: MusicGenerationSettings): string {
+  const styles = settings.prompts
+    .filter((p) => p.text.trim().length > 0 && p.weight > 0)
+    .sort((a, b) => b.weight - a.weight);
+  const main = styles.filter((p) => p.weight >= 0.5 || p === styles[0]).map((p) => p.text.trim());
+  const subtle = styles.filter((p) => !(p.weight >= 0.5 || p === styles[0])).map((p) => p.text.trim());
+  const seconds = Math.max(settings.duration, LYRIA_MIN_SECONDS);
+
+  const lines = [main.join(". ")];
+  if (subtle.length > 0) lines.push(`With subtle influences of: ${subtle.join("; ")}.`);
+  lines.push("Instrumental only, no vocals, no lyrics.");
+  lines.push(`Tempo: ${settings.bpm} BPM.`);
+  if (settings.scale !== "UNSPECIFIED") lines.push(`Key: ${scaleName(settings.scale)}.`);
+  const density = level(settings.density, "sparse", "dense");
+  if (density) lines.push(`Arrangement: ${density}.`);
+  const brightness = level(settings.brightness, "dark", "bright");
+  if (brightness) lines.push(`Tone: ${brightness}.`);
+  if (settings.onlyBassAndDrums) lines.push("Only bass and drums, no other instruments.");
+  else {
+    if (settings.muteBass) lines.push("No bass.");
+    if (settings.muteDrums) lines.push("No drums or percussion.");
+  }
+  lines.push(`Length: ${seconds} seconds.`);
+  if (settings.duration < LYRIA_MIN_SECONDS) lines.push("Start right away with the main idea, without a long intro.");
+  return lines.join("\n");
+}
+
+// ============================================
+// RESPUESTA
+// ============================================
+
+interface InteractionContent {
+  type?: string;
+  data?: string;
+  mime_type?: string;
+}
+
+interface InteractionResponse {
+  steps?: { type?: string; content?: InteractionContent[] }[];
+  errors?: { code?: string; message?: string }[];
+  error?: { code?: string | number; message?: string };
+}
+
+const BLOCKED = new Set(["prohibited_content", "recitation", "safety", "blocklist", "content_blocked"]);
+
+/** MP3 de la respuesta, o un error entendible. */
+export function readInteractionAudio(body: InteractionResponse): Buffer {
+  const audio = (body.steps ?? [])
+    .filter((s) => s.type === "model_output")
+    .flatMap((s) => s.content ?? [])
+    .filter((c) => c.type === "audio" && c.data)
+    .pop();
+  if (audio?.data) return Buffer.from(audio.data, "base64");
+  const error = body.errors?.[0] ?? body.error;
+  const code = String(error?.code ?? "").toLowerCase();
+  if (BLOCKED.has(code)) {
+    throw new LyriaError("Google bloqueó este pedido. Cambia el texto: evita nombres de artistas, canciones o letras existentes.", false);
+  }
+  throw new LyriaError(error?.message || "Lyria no devolvió audio", false);
+}
+
+// ============================================
+// GENERACIÓN
+// ============================================
+
 export async function generateMusic(
   settings: MusicGenerationSettings,
   onProgress?: (progress: MusicGenerationProgress) => void,
+  modelId: string = DEFAULT_MUSIC_MODEL,
 ): Promise<GeneratedMusic> {
-  const client = getClient();
-  const targetDurationSec = settings.duration;
-  const targetBytes = targetDurationSec * LYRIA_BYTES_PER_SECOND;
-
-  let lastError: Error | undefined;
+  const model = modelId.replace(/^models\//, "");
+  const prompt = buildLyriaPrompt(settings);
   let delay = RETRY_CONFIG.initialDelayMs;
 
-  for (let attempt = 0; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+  for (let attempt = 0; ; attempt++) {
+    onProgress?.({ status: "generating", message: "Componiendo con Lyria..." });
     try {
-      return await doGenerate(client, settings, targetDurationSec, targetBytes, onProgress);
+      const raw = await requestSong(model, prompt);
+      const rawSeconds = raw.length / MP3_BYTES_PER_SECOND;
+      const trim = rawSeconds > settings.duration + TRIM_TOLERANCE_S;
+      if (trim) onProgress?.({ status: "converting", message: `Ajustando a ${settings.duration}s...` });
+      const data = trim ? await trimMp3(raw, settings.duration) : raw;
+      const duration = trim ? settings.duration : Math.round(rawSeconds);
+      console.log(`[Music] ${model}: ${rawSeconds.toFixed(1)}s generados, ${duration}s entregados`);
+      return { data, mimeType: "audio/mpeg", duration, costUsd: PRICE_PER_SONG[model] ?? PRICE_PER_SONG[DEFAULT_MUSIC_MODEL] };
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      if (!isRetriableError(error) || attempt === RETRY_CONFIG.maxRetries) throw lastError;
-
-      console.warn(
-        `[Music] Generacion fallida (intento ${attempt + 1}/${RETRY_CONFIG.maxRetries + 1}). ` +
-        `Reintentando en ${delay / 1000}s... Error: ${lastError.message}`
-      );
-
-      onProgress?.({
-        status: "generating",
-        message: `Reintentando (${attempt + 1}/${RETRY_CONFIG.maxRetries + 1})... Esperando ${Math.round(delay / 1000)}s`,
-      });
-
+      if (!(error instanceof LyriaError && error.retriable) || attempt >= RETRY_CONFIG.maxRetries) throw error;
+      console.warn(`[Music] Intento ${attempt + 1} falló, reintento en ${delay / 1000}s: ${error.message}`);
+      onProgress?.({ status: "generating", message: `Reintentando (${attempt + 1}/${RETRY_CONFIG.maxRetries})...` });
       await sleep(delay);
       delay = Math.min(delay * RETRY_CONFIG.backoffMultiplier, RETRY_CONFIG.maxDelayMs);
     }
   }
-  throw lastError;
 }
 
-async function doGenerate(
-  client: GoogleGenAI,
-  settings: MusicGenerationSettings,
-  targetDurationSec: number,
-  targetBytes: number,
-  onProgress?: (progress: MusicGenerationProgress) => void,
-): Promise<GeneratedMusic> {
-  onProgress?.({
-    status: "connecting",
-    message: "Conectando con Lyria...",
-  });
-
-  // Build weighted prompts for the API
-  const weightedPrompts = settings.prompts
-    .filter(p => p.text.trim().length > 0)
-    .map(p => ({ text: p.text.trim(), weight: p.weight }));
-
-  if (weightedPrompts.length === 0) {
-    throw new Error("Se requiere al menos un prompt con texto");
-  }
-
-  // Build music generation config
-  const musicGenConfig: LiveMusicGenerationConfig = {
-    bpm: settings.bpm,
-    density: settings.density,
-    brightness: settings.brightness,
-    guidance: settings.guidance,
-    musicGenerationMode: settings.generationMode as MusicGenerationMode,
-    muteBass: settings.muteBass,
-    muteDrums: settings.muteDrums,
-    onlyBassAndDrums: settings.onlyBassAndDrums,
-  };
-
-  if (settings.scale !== "UNSPECIFIED") {
-    musicGenConfig.scale = settings.scale as Scale;
-  }
-
-  // Accumulate PCM chunks via callback
-  const pcmChunks: Buffer[] = [];
-  let totalBytes = 0;
-  let sessionError: Error | null = null;
-  let resolveGeneration: (() => void) | null = null;
-  let rejectGeneration: ((err: Error) => void) | null = null;
-
-  const generationPromise = new Promise<void>((resolve, reject) => {
-    resolveGeneration = resolve;
-    rejectGeneration = reject;
-  });
-
-  // Connect via Live Music API (callback-based WebSocket)
-  console.log("[Music] Connecting to Lyria...");
-  const session = await client.live.music.connect({
-    model: LYRIA_MODEL,
-    callbacks: {
-      onmessage: (message: LiveMusicServerMessage) => {
-        // setupComplete indicates we can start sending commands
-        if (message.setupComplete) {
-          console.log("[Music] Setup complete, ready to generate");
-          return;
-        }
-
-        // Handle filtered prompts - abort immediately
-        if (message.filteredPrompt) {
-          const reason = message.filteredPrompt.filteredReason || "El prompt fue rechazado por el filtro de contenido";
-          console.warn("[Music] Prompt filtered:", message.filteredPrompt.text, "-", reason);
-          sessionError = new Error(`Prompt rechazado: ${reason}. Intenta con un prompt diferente.`);
-          rejectGeneration?.(sessionError);
-          return;
-        }
-
-        // Handle audio chunks
-        const audioChunk = message.audioChunk;
-        if (audioChunk?.data) {
-          const chunk = Buffer.from(audioChunk.data, "base64");
-          pcmChunks.push(chunk);
-          totalBytes += chunk.length;
-
-          const percent = Math.min(Math.round((totalBytes / targetBytes) * 100), 99);
-          onProgress?.({
-            status: "generating",
-            message: `Generando musica... ${Math.round(totalBytes / LYRIA_BYTES_PER_SECOND)}s / ${targetDurationSec}s`,
-            percent,
-          });
-
-          // We have enough audio data
-          if (totalBytes >= targetBytes) {
-            console.log(`[Music] Target reached: ${totalBytes} bytes (${Math.round(totalBytes / LYRIA_BYTES_PER_SECOND)}s)`);
-            resolveGeneration?.();
-          }
-        }
-      },
-      onerror: (e: ErrorEvent) => {
-        console.error("[Music] WebSocket error:", e.message);
-        sessionError = new Error(`Lyria WebSocket error: ${e.message}`);
-        rejectGeneration?.(sessionError);
-      },
-      onclose: () => {
-        console.log("[Music] WebSocket closed, totalBytes:", totalBytes);
-        // If we haven't reached target but connection closed, resolve anyway (we'll check totalBytes later)
-        resolveGeneration?.();
-      },
+async function requestSong(model: string, prompt: string): Promise<Buffer> {
+  const res = await fetch(INTERACTIONS_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Api-Revision": API_REVISION,
+      "x-goog-api-key": process.env.GEMINI_API_KEY ?? "",
     },
+    body: JSON.stringify({ model, input: prompt }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }).catch((err: unknown) => {
+    // Sin reintento: la canción pudo generarse (y cobrarse) igual.
+    const timeout = err instanceof Error && err.name === "TimeoutError";
+    throw new LyriaError(timeout ? "Lyria tardó demasiado en responder" : `No se pudo conectar con Lyria: ${err instanceof Error ? err.message : err}`, false);
   });
-
-  console.log("[Music] Connected, setting config and prompts...");
-
-  onProgress?.({
-    status: "generating",
-    message: "Generando musica...",
-    percent: 0,
-  });
-
-  try {
-    // Set generation config
-    await session.setMusicGenerationConfig({ musicGenerationConfig: musicGenConfig });
-
-    // Set weighted prompts
-    await session.setWeightedPrompts({ weightedPrompts });
-
-    // Start playback
-    await session.play();
-    console.log("[Music] Playback started, waiting for audio chunks...");
-
-    // Wait for enough data or connection close, with timeout
-    const timeoutMs = (targetDurationSec + 60) * 1000; // target duration + 60s buffer
-    const timeoutPromise = new Promise<void>((_, reject) =>
-      setTimeout(() => reject(new Error(`Timeout: no se recibio suficiente audio en ${timeoutMs / 1000}s`)), timeoutMs)
-    );
-
-    await Promise.race([generationPromise, timeoutPromise]);
-
-    // Close session
-    try { session.close(); } catch { /* ignore */ }
-  } catch (error) {
-    try { session.close(); } catch { /* ignore */ }
-    if (sessionError) throw sessionError;
-    throw error;
+  const body = (await res.json().catch(() => ({}))) as InteractionResponse;
+  if (!res.ok && (res.status === 429 || res.status >= 500)) {
+    throw new LyriaError(body.error?.message || `Lyria respondió HTTP ${res.status}`, true);
   }
-
-  if (totalBytes === 0) {
-    throw new Error("No se recibieron datos de audio de Lyria");
-  }
-
-  // Trim to exact target if we received more
-  let pcmBuffer = Buffer.concat(pcmChunks);
-  if (pcmBuffer.length > targetBytes) {
-    pcmBuffer = pcmBuffer.subarray(0, targetBytes);
-  }
-  const actualDuration = Math.round(pcmBuffer.length / LYRIA_BYTES_PER_SECOND);
-
-  onProgress?.({
-    status: "generating",
-    message: `Musica generada: ${actualDuration}s`,
-    percent: 100,
-  });
-
-  console.log(`[Music] Generation complete: ${actualDuration}s, ${pcmBuffer.length} bytes`);
-
-  return {
-    data: pcmBuffer,
-    mimeType: `audio/L16;rate=${LYRIA_SAMPLE_RATE};channels=${LYRIA_CHANNELS}`,
-    duration: actualDuration,
-    sampleRate: LYRIA_SAMPLE_RATE,
-  };
+  return readInteractionAudio(body);
 }
 
-// ============================================
-// PCM TO MP3 CONVERSION
-// ============================================
-
-/**
- * Convierte PCM 16-bit stereo 44.1kHz a MP3 192kbps usando ffmpeg
- */
-export async function convertMusicPcmToMp3(pcmBuffer: Buffer): Promise<Buffer> {
+/** Corta el MP3 a `seconds`, con un fundido al final. */
+function trimMp3(mp3: Buffer, seconds: number): Promise<Buffer> {
+  const fade = Math.min(2, seconds / 5);
   return new Promise((resolve, reject) => {
     const ffmpeg = spawn("ffmpeg", [
-      "-f", "s16le",           // Input format: signed 16-bit little-endian
-      "-ar", "44100",          // Sample rate: 44.1kHz
-      "-ac", "2",              // Channels: stereo
-      "-i", "pipe:0",          // Input from stdin
-      "-codec:a", "libmp3lame",
-      "-b:a", "192k",          // Bitrate: 192kbps for music quality
-      "-f", "mp3",             // Output format
-      "pipe:1"                 // Output to stdout
+      "-hide_banner", "-loglevel", "error",
+      "-f", "mp3", "-i", "pipe:0",
+      "-t", String(seconds),
+      "-af", `afade=t=out:st=${seconds - fade}:d=${fade}`,
+      "-codec:a", "libmp3lame", "-b:a", "192k",
+      "-f", "mp3", "pipe:1",
     ]);
-
     const chunks: Buffer[] = [];
-
-    ffmpeg.stdout.on("data", (chunk) => {
-      chunks.push(chunk);
-    });
-
-    ffmpeg.stderr.on("data", (data) => {
-      const output = data.toString();
-      if (output.includes("Error") || output.includes("error")) {
-        console.error("[ffmpeg-music]", output);
-      }
-    });
-
-    ffmpeg.on("close", (code) => {
-      if (code === 0) {
-        resolve(Buffer.concat(chunks));
-      } else {
-        reject(new Error(`ffmpeg exited with code ${code}`));
-      }
-    });
-
-    ffmpeg.on("error", (err) => {
-      reject(new Error(`Failed to spawn ffmpeg: ${err.message}`));
-    });
-
-    ffmpeg.stdin.write(pcmBuffer);
-    ffmpeg.stdin.end();
+    let stderr = "";
+    ffmpeg.stdout.on("data", (c: Buffer) => chunks.push(c));
+    ffmpeg.stderr.on("data", (c: Buffer) => { stderr += c.toString(); });
+    ffmpeg.on("error", (err) => reject(new Error(`No se pudo ejecutar ffmpeg: ${err.message}`)));
+    ffmpeg.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg terminó con código ${code}: ${stderr.slice(0, 200)}`))));
+    // Con -t, ffmpeg cierra la entrada antes de leerla completa (EPIPE).
+    ffmpeg.stdin.on("error", () => {});
+    ffmpeg.stdin.end(mp3);
   });
 }
 
@@ -361,19 +256,11 @@ export function validateMusicConfig(settings: MusicGenerationSettings): string |
     return "Guia debe estar entre 1 y 6";
   }
 
-  if (settings.duration < 10 || settings.duration > 120) {
-    return "Duracion debe estar entre 10 y 120 segundos";
+  if (settings.duration < MUSIC_DURATION.min || settings.duration > MUSIC_DURATION.max) {
+    return `Duracion debe estar entre ${MUSIC_DURATION.min} y ${MUSIC_DURATION.max} segundos`;
   }
 
   return null;
-}
-
-/**
- * Estima la duracion del audio PCM de Lyria
- * PCM16 stereo a 44.1kHz = 176400 bytes/sec
- */
-export function estimateMusicDuration(pcmBuffer: Buffer): number {
-  return Math.round(pcmBuffer.length / LYRIA_BYTES_PER_SECOND);
 }
 
 /**
