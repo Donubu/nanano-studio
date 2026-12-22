@@ -4,18 +4,6 @@ import { NextResponse } from "next/server";
 
 const { auth } = NextAuth(authConfig);
 
-// Servidor MCP: se autentica con su propio token (ver lib/mcp/oauth.ts). La
-// página /oauth/authorize SÍ exige sesión, por eso no está acá.
-const MCP_PUBLIC_PATHS = new Set(["/api/mcp", "/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]);
-
-function isMcpPublicPath(path: string): boolean {
-  return (
-    MCP_PUBLIC_PATHS.has(path) ||
-    path.startsWith("/.well-known/oauth-protected-resource") ||
-    path.startsWith("/.well-known/oauth-authorization-server")
-  );
-}
-
 // Login que vuelve a la página pedida. Solo autorizar y conectar: las demás
 // siguen volviendo al inicio.
 function loginUrl(req: { nextUrl: { pathname: string; search: string }; url: string }): URL {
@@ -26,7 +14,9 @@ function loginUrl(req: { nextUrl: { pathname: string; search: string }; url: str
 }
 
 export default auth((req) => {
-  if (isMcpPublicPath(req.nextUrl.pathname)) return NextResponse.next();
+  // Los clientes MCP prueban varias rutas .well-known: la que no existe es un
+  // 404, no una redirección al login. Las que existen no pasan por acá.
+  if (req.nextUrl.pathname.startsWith("/.well-known/")) return new NextResponse(null, { status: 404 });
 
   const token = req.auth;
   const isLoggedIn = !!token;
@@ -120,6 +110,11 @@ export default auth((req) => {
   return NextResponse.next();
 });
 
+// El servidor MCP y su OAuth quedan fuera: se autentican con su propio token
+// (lib/mcp/oauth.ts) y no deben recibir cookies de sesión ni ir al login. La
+// página /oauth/authorize y su POST sí pasan por acá.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|socket\\.io).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|socket\\.io|api/mcp$|api/oauth/(?:register|token|revoke)$|\\.well-known/oauth-).*)",
+  ],
 };

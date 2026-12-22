@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 function unauthorized(hasToken: boolean): Response {
-  const parts = [`resource_metadata="${publicBaseUrl()}/.well-known/oauth-protected-resource/api/mcp"`, `scope="${MCP_SCOPE}"`];
-  if (hasToken) parts.unshift('error="invalid_token"');
+  const parts = ['realm="OAuth"', `resource_metadata="${publicBaseUrl()}/.well-known/oauth-protected-resource/api/mcp"`, `scope="${MCP_SCOPE}"`];
+  if (hasToken) parts.push('error="invalid_token"');
   return Response.json(
     { jsonrpc: "2.0", id: null, error: { code: -32001, message: "No autorizado" } },
     { status: 401, headers: { "WWW-Authenticate": `Bearer ${parts.join(", ")}` } },
