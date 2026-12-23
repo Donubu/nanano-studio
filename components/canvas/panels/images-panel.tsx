@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ClipboardCopy, Copy, Download, ExternalLink, Images, LocateFixed, X } from "lucide-react";
 import { imageFileName, listCanvasImages, type CanvasImage } from "../lib/canvas-images";
 import { thumbUrl } from "../lib/thumb";
+import { closePanelClass } from "./side-panel";
 
 type N = Parameters<typeof listCanvasImages>[0][number];
 
@@ -91,7 +92,7 @@ export function ImagesPanel({
           <h2 className="text-sm font-semibold">Imágenes del canvas</h2>
           <span className="text-xs text-muted-foreground">{images.length}</span>
         </div>
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground" title="Cerrar">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass} title="Cerrar">
           <X className="h-4 w-4" />
         </button>
       </div>

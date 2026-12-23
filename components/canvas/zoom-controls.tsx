@@ -21,7 +21,7 @@ const CONTROLS_STYLE = {
   "--xy-controls-button-color-hover": "var(--foreground)",
   "--xy-controls-button-border-color": "var(--border)",
 } as React.CSSProperties;
-const BUTTON_CLASS = "!w-9 !h-7";
+const BUTTON_CLASS = "!w-9 !h-7 max-md:!h-10 max-md:!w-10";
 
 const zoomPercentSelector = (s: { transform: [number, number, number] }) => Math.round(s.transform[2] * 100);
 const minZoomSelector = (s: { minZoom: number }) => s.minZoom;
@@ -41,7 +41,7 @@ export function ZoomControls() {
       showFitView={false}
       showInteractive={false}
       style={CONTROLS_STYLE}
-      className="overflow-hidden rounded-md border border-border"
+      className="overflow-hidden rounded-md border border-border max-md:!mb-20"
     >
       <ControlButton onClick={() => zoomIn({ duration: 150 })} disabled={percent >= Math.round(maxZoom * 100)} title="Acercar" aria-label="Acercar" className={BUTTON_CLASS}>
         <Plus style={ICON_STYLE} />

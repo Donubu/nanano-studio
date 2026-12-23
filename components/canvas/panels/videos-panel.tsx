@@ -11,6 +11,7 @@
 import { useMemo, useState } from "react";
 import { Check, ClipboardCopy, Copy, Download, ExternalLink, Film, LocateFixed, Package, X } from "lucide-react";
 import { listCanvasVideos, videoFileName, type CanvasVideo } from "../lib/canvas-videos";
+import { closePanelClass } from "./side-panel";
 
 type N = Parameters<typeof listCanvasVideos>[0][number];
 
@@ -91,7 +92,7 @@ export function VideosPanel({
   const allLinks = ready.map((v) => `${v.label}\t${v.url}`).join("\n");
 
   return (
-    <div className="fixed top-0 right-0 z-40 flex h-full w-[420px] flex-col border-l border-border bg-background shadow-2xl">
+    <div className="fixed top-0 right-0 z-40 flex h-full w-[420px] max-w-full flex-col border-l border-border bg-background shadow-2xl">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <Film className="h-4 w-4 text-amber-500" />
@@ -100,7 +101,7 @@ export function VideosPanel({
             {ready.length}/{videos.length} listos
           </span>
         </div>
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground" title="Cerrar">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass} title="Cerrar">
           <X className="h-4 w-4" />
         </button>
       </div>

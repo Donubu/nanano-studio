@@ -3,6 +3,7 @@
 import { FlaskConical, X } from "lucide-react";
 import type { Node } from "@xyflow/react";
 import type { TextPracticanteNodeData } from "../lib/canvas-types";
+import { closePanelClass, sidePanelClass } from "./side-panel";
 
 interface DryRunPanelProps {
   node: Node;
@@ -14,7 +15,7 @@ export function DryRunPanel({ node, onClose }: DryRunPanelProps) {
   const analysis = data.dryRunResponse;
 
   return (
-    <div className="w-[360px] h-full border-l border-border bg-background flex flex-col overflow-hidden">
+    <div className={sidePanelClass}>
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <FlaskConical className="h-4 w-4 text-purple-400" />
         <div className="flex-1 min-w-0">
@@ -23,7 +24,7 @@ export function DryRunPanel({ node, onClose }: DryRunPanelProps) {
             {data.label || "Practicante"} — sin ejecutar herramientas
           </div>
         </div>
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass}>
           <X className="h-4 w-4" />
         </button>
       </div>

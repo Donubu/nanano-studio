@@ -234,6 +234,9 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - Un nodo nuevo va al espacio libre más cercano al centro de la vista (`lib/free-spot.ts`, con tests).
 - Los ajustes (modelo, proporción…) de Imagen y Video van sobre el resultado para no cambiar el alto del nodo; un nodo más alto pisa a sus vecinos en canvas ya ordenados.
 
+- Teléfono (bajo `md`, `isPhone` en `lib/utils.ts`): los paneles laterales van encima y parten cerrados; el panel de un nodo es una hoja en la mitad inferior (`panels/side-panel.ts`) y el nodo elegido se acomoda arriba; en la barra inferior quedan los nodos marcados `phone` y el resto va en "Más". Sin puntero, los botones de un nodo se ven al seleccionarlo (`COLLAPSED_CSS` en `nodes/lod.tsx`).
+- Un canvas sin vista guardada en el navegador se abre encuadrado completo.
+
 ## Canvas — asistente IA ("Pídele a la IA")
 - OCULTA desde 2026-12-22 (`SHOW_AI_BAR` en `canvas-workspace.tsx`): el canvas se edita desde Claude por MCP, que usa el mismo plan validado.
 - Barra en la parte inferior del canvas (`components/canvas/canvas-ai-bar.tsx`). `POST /api/conversations/[id]/canvas/ai/assist` recibe el pedido + un snapshot compacto del canvas y llama a Gemini (`CANVAS_AI_ASSIST_MODEL`, default `gemini-3.8-flash`) vía `lib/production/gemini-json.ts`. Devuelve un plan validado, NO escribe el canvas.

@@ -224,6 +224,9 @@ const CollapseToggle = memo(function CollapseToggle({ id, collapsed }: { id: str
 // Se ve solo el encabezado (el primer hijo del nodo que no es conector) y
 // todos los conectores se juntan a los costados de ese encabezado, así las
 // conexiones se siguen dibujando. Con tamaño fijo, el alto pasa a automático.
+// Sin puntero (teléfono), los botones que aparecen al pasar el mouse se ven en el
+// nodo seleccionado; en los demás no se tocan, porque serían invisibles.
+// Con el dedo, el área del conector es más grande que el punto.
 const COLLAPSED_CSS = `
 .react-flow__node:has(> .canvas-node-collapsed) { height: auto !important; }
 .canvas-node-collapsed > * { height: auto !important; min-height: 0 !important; }
@@ -234,6 +237,13 @@ const COLLAPSED_CSS = `
 .canvas-node-collapsed > * > .react-flow__handle-bottom { left: var(--collapsed-pos, 50%) !important; }
 .react-flow__node:hover .canvas-collapse-toggle,
 .react-flow__node.selected .canvas-collapse-toggle { opacity: 1; }
+@media (hover: none) {
+  .react-flow__node.selected [class*="group-hover"].opacity-0 { opacity: 1; }
+  .react-flow__node:not(.selected) [class*="group-hover"].opacity-0 { pointer-events: none; }
+}
+@media (pointer: coarse) {
+  .react-flow__handle::after { content: ""; position: absolute; inset: -14px; border-radius: 50%; }
+}
 `;
 
 /**

@@ -5,7 +5,7 @@ import { getOpenRouterModelCaps } from "@/lib/openrouter-video-caps";
 import {useSession} from "next-auth/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {cn, formatDateTimeLocal} from "@/lib/utils";
+import {cn, formatDateTimeLocal, isPhone} from "@/lib/utils";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Avatar, AvatarFallback, AvatarImage} from "@/components/ui/avatar";
@@ -309,8 +309,9 @@ export function ChatInterface() {
     const [loadingConversations, setLoadingConversations] = useState(true);
     const [loadingModels, setLoadingModels] = useState(false);
     const [sendingTabs, setSendingTabs] = useState<Record<number, boolean>>({});
-    const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
-    const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+    // En teléfono los paneles van encima de la conversación: parten cerrados.
+    const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => !isPhone());
+    const [rightSidebarOpen, setRightSidebarOpen] = useState(() => !isPhone());
     const [showAdvanced, setShowAdvanced] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const prevMessageCountRef = useRef<number>(0);
@@ -3677,10 +3678,12 @@ export function ChatInterface() {
                 onCreateProject={canCreateProjects ? () => setCreateProjectOpen(true) : undefined}
                 hasCalculator={hasCalculatorAccess}
             />
-            <div className="flex min-h-0 flex-1">
+            <div className="relative flex min-h-0 flex-1">
             {/* Trabajos del proyecto, al lado de la conversación abierta */}
             {selectedProjectId && activeTabId !== null && leftSidebarOpen && (
-                <div className="flex w-60 shrink-0 flex-col border-r bg-sidebar">
+                <>
+                <button type="button" aria-label="Cerrar panel" onClick={() => setLeftSidebarOpen(false)} className="absolute inset-0 z-30 bg-black/50 md:hidden" />
+                <div className="flex w-60 shrink-0 flex-col border-r bg-sidebar max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl">
                     <div className="flex items-center gap-1 px-2 py-2">
                         <button
                             type="button"
@@ -3731,7 +3734,10 @@ export function ChatInterface() {
                                 return (
                                     <div
                                         key={conv.id}
-                                        onClick={() => openConversationInTab(conv)}
+                                        onClick={() => {
+                                            openConversationInTab(conv);
+                                            if (isPhone()) setLeftSidebarOpen(false);
+                                        }}
                                         className={`group flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
                                             isOpenInTab
                                                 ? "bg-accent text-foreground"
@@ -3749,7 +3755,7 @@ export function ChatInterface() {
                                         </div>
                                         <button
                                             onClick={(e) => archiveConversation(conv.id, e)}
-                                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 hover:bg-background rounded transition-opacity"
+                                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 p-1 hover:bg-background rounded transition-opacity"
                                             title="Archivar conversación"
                                         >
                                             <Archive className="h-3.5 w-3.5"/>
@@ -3762,6 +3768,7 @@ export function ChatInterface() {
                     )}
 
                 </div>
+                </>
             )}
 
             {/* Main Chat Area */}
@@ -3806,7 +3813,7 @@ export function ChatInterface() {
                             size="icon"
                             onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
                             className={cn(
-                                "absolute top-2 left-2 z-20 h-8 w-8 bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm",
+                                "absolute top-2 left-2 z-20 h-8 w-8 max-md:top-[15px] max-md:h-10 max-md:w-10 max-md:rounded-xl bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm",
                                 (leftSidebarOpen || isFullConversation || activeTabId === null) && "hidden"
                             )}
                             title="Abrir panel izquierdo"
@@ -4656,7 +4663,7 @@ export function ChatInterface() {
 
             {/* Right Sidebar - Settings (solo visible con conversación activa, no galería, no audio) */}
             {selectedProjectId && rightSidebarOpen && activeTabId !== null && !activeTab?.isGallery && !isAudioConversation && !isMusicConversation && !isFullConversation && !isCanvasConversation && (
-                <div className="w-72 border-l border-border/50 bg-sidebar overflow-y-auto relative">
+                <div className="w-72 border-l border-border/50 bg-sidebar overflow-y-auto relative max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-40 max-md:shadow-2xl">
                     {/* Close button */}
                     <Button
                         variant="ghost"

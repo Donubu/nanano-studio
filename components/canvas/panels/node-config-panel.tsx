@@ -21,6 +21,7 @@ import { linkedStageForEdge } from "../lib/linked";
 import { galleryOutput, lookupFrom } from "../lib/node-outputs";
 import { CharacterStagePicker } from "../edges/character-stage-picker";
 import { handleName } from "../lib/connect-candidates";
+import { closePanelClass, sidePanelClass } from "./side-panel";
 
 interface NodeConfigPanelProps {
   node: Node;
@@ -138,7 +139,7 @@ export function NodeConfigPanel({
     : [];
 
   return (
-    <div className="w-[360px] h-full border-l border-border bg-background flex flex-col overflow-hidden">
+    <div className={sidePanelClass}>
       {/* Header */}
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <Icon className={`h-4 w-4 ${typeColors[type]}`} />
@@ -166,7 +167,7 @@ export function NodeConfigPanel({
             </button>
           </>
         )}
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass}>
           <X className="h-4 w-4" />
         </button>
       </div>

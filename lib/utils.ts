@@ -71,3 +71,6 @@ export function formatDateTimeLocal(dateString: string | Date): string {
     minute: "2-digit",
   });
 }
+
+/** Pantalla angosta (el `md` de Tailwind): los paneles laterales van encima. Solo en el navegador. */
+export const isPhone = () => typeof window !== "undefined" && window.innerWidth < 768;

@@ -13,7 +13,8 @@ export function PresenceBar({ remoteUsers, localUser, isConnected }: PresenceBar
   if (!isConnected && remoteUsers.length === 0) return null;
 
   return (
-    <div className="flex items-center gap-1.5 bg-background/90 backdrop-blur-sm border border-border rounded-lg px-2 py-1.5 shadow-lg">
+    // En teléfono, estar solo no se informa: ocupa espacio y no dice nada.
+    <div className={`flex items-center gap-1.5 bg-background/90 backdrop-blur-sm border border-border rounded-lg px-2 py-1.5 shadow-lg${isConnected && remoteUsers.length === 0 ? " max-md:hidden" : ""}`}>
       {/* Connection status */}
       {!isConnected && (
         <div className="flex items-center gap-1 text-[10px] text-amber-400">

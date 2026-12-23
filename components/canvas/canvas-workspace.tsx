@@ -1,5 +1,6 @@
 "use client";
 
+import { cn, isPhone } from "@/lib/utils";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useSession } from "next-auth/react";
 import {
@@ -146,6 +147,9 @@ export interface CanvasGenerationConfig {
   models: CanvasModel[];
 }
 
+// Nodos con panel de ajustes al seleccionarlos.
+const PANEL_TYPES = ["text", "image", "video", "text-practicante", "script"];
+
 interface CanvasWorkspaceProps {
   conversationId: number;
   projectId: number;
@@ -182,7 +186,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
   // Undo/redo
   const { takeSnapshot, undo, redo } = useUndoRedo(nodes, edges, setNodes, setEdges);
 
-  const { screenToFlowPosition, flowToScreenPosition, fitView, getViewport } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition, fitView, getViewport, getZoom, setViewport } = useReactFlow();
 
   // Ajuste al arrastrar: guías inteligentes (bordes/centros de otros nodos) y
   // cuadrícula. Alt mientras se arrastra = movimiento libre.
@@ -2016,6 +2020,30 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al cargar o al pedir otro nodo
   }, [isLoaded, focusNodeId]);
 
+  // En teléfono el panel del nodo tapa la mitad inferior: el nodo se acomoda arriba,
+  // con un zoom en que se alcance a ver.
+  useEffect(() => {
+    const node = isPhone() && nodes.find((n) => n.id === selectedNodeId);
+    const view = canvasContainerRef.current;
+    if (!node || !view || !PANEL_TYPES.includes(node.type ?? "")) return;
+    const zoom = Math.max(getZoom(), 0.45);
+    const width = node.measured?.width ?? 300;
+    void setViewport({ x: view.clientWidth / 2 - (node.position.x + width / 2) * zoom, y: 70 - node.position.y * zoom, zoom }, { duration: 300 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al elegir otro nodo
+  }, [selectedNodeId]);
+
+  // Primera vez que se abre en este navegador: sin una vista guardada se veía el
+  // origen, muchas veces una esquina vacía. Se encuadra todo.
+  useEffect(() => {
+    if (!isLoaded || focusNodeId || nodes.length === 0) return;
+    try {
+      if (localStorage.getItem(`canvas-viewport-${realConversationId}`)) return;
+    } catch {}
+    const timer = setTimeout(() => fitView({ padding: 0.1, maxZoom: 1 }), 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al cargar
+  }, [isLoaded]);
+
   // Generaciones desactualizadas (lib/input-stamps.ts). Se recalcula con los
   // nodos, pero el objeto solo cambia cuando cambian los avisos, así los
   // nodos no se re-renderizan al arrastrar.
@@ -2280,7 +2308,8 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
             </NodeToolbar>
           ))}
 
-          <Panel position="top-left" className="!left-12">
+          {/* En teléfono, "Solo lectura" va en una segunda fila: arriba no cabe. */}
+          <Panel position="top-left" className={cn("!left-12", !canEdit && "max-md:!top-12 max-md:!left-0")}>
             <CanvasStatus
               canEdit={canEdit}
               editorName={editorName}
@@ -2290,7 +2319,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
               onShowStale={showStaleNodes}
             />
           </Panel>
-          <Panel position="top-right" className="flex items-center gap-2">
+          <Panel position="top-right" className="flex items-center gap-2 max-md:flex-col max-md:items-end">
             <CanvasToolbar
               onRun={executeAll}
               runMessage={executionProgress?.message}
@@ -2376,7 +2405,10 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
           <div className="fixed inset-0 z-40" onClick={closeDropMenu} />
           <div
             className="fixed z-50 bg-popover border border-border rounded-lg shadow-xl p-1 min-w-[160px]"
-            style={{ left: dropMenu.x, top: dropMenu.y }}
+            style={{
+              left: Math.max(8, Math.min(dropMenu.x, window.innerWidth - 220)),
+              top: Math.max(8, Math.min(dropMenu.y, window.innerHeight - 50 - pendingDropRef.current.options.length * 34)),
+            }}
           >
             <div className="px-3 py-1.5 text-[10px] text-muted-foreground uppercase tracking-wider">
               Crear nodo

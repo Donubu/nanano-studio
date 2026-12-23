@@ -66,6 +66,8 @@ interface CanvasToolbarProps {
 
 const topButton =
   "inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-3.5 text-sm font-semibold shadow-lg transition-colors hover:bg-muted";
+// En teléfono queda el ícono con la cantidad.
+const Count = ({ n }: { n: number }) => <span><span className="max-md:hidden">(</span>{n}<span className="max-md:hidden">)</span></span>;
 const item = "min-h-10 cursor-pointer gap-3 rounded-xl px-3";
 
 /** Izquierda: guardado o quién edita, y lo que quedó desactualizado. */
@@ -73,14 +75,14 @@ export function CanvasStatus({ canEdit, editorName, saveStatus = "idle", lastSav
   CanvasToolbarProps, "canEdit" | "editorName" | "saveStatus" | "lastSavedAt" | "staleCount" | "onShowStale"
 >) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-start">
       {canEdit ? (
         <SaveStatus saveStatus={saveStatus} lastSavedAt={lastSavedAt} />
       ) : (
         <div className="flex h-10 items-center gap-1.5 rounded-xl bg-card px-3 text-xs text-amber-700 shadow-lg dark:text-amber-400">
           <Eye className="h-4 w-4" aria-hidden />
           <span className="font-semibold">Solo lectura</span>
-          {editorName && <span className="text-muted-foreground">Edita {editorName}</span>}
+          {editorName && <span className="truncate text-muted-foreground max-md:max-w-36">Edita {editorName}</span>}
         </div>
       )}
       {canEdit && staleCount > 0 && onShowStale && (
@@ -110,12 +112,12 @@ export function CanvasToolbar({
     <div className="flex flex-wrap items-center justify-end gap-2">
       {imageCount > 0 && (
         <button type="button" onClick={onOpenImages} className={topButton} title="Ver, copiar links y descargar las imágenes de este canvas (también las vinculadas)">
-          <Images className="h-4 w-4" aria-hidden /> Imágenes ({imageCount})
+          <Images className="h-4 w-4" aria-hidden /> <span className="max-md:sr-only">Imágenes</span> <Count n={imageCount} />
         </button>
       )}
       {videoCount > 0 && (
         <button type="button" onClick={onOpenVideos} className={topButton} title="Ver, copiar links y descargar los videos de este canvas">
-          <Film className="h-4 w-4" aria-hidden /> Videos ({videoCount})
+          <Film className="h-4 w-4" aria-hidden /> <span className="max-md:sr-only">Videos</span> <Count n={videoCount} />
         </button>
       )}
       {canEdit && (
@@ -172,7 +174,7 @@ export function CanvasToolbar({
               className={cn(topButton, "bg-brand font-bold text-brand-foreground hover:bg-brand hover:opacity-90 disabled:cursor-default disabled:opacity-80")}
             >
               {isExecuting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
-              {isExecuting ? runMessage ?? "Ejecutando..." : "Ejecutar"}
+              <span className={cn("truncate", isExecuting ? "max-md:max-w-32" : "max-md:sr-only")}>{isExecuting ? runMessage ?? "Ejecutando..." : "Ejecutar"}</span>
             </button>
           </DropdownMenuTrigger>
           {/* Dos pasos a propósito: generar gasta créditos. */}
@@ -190,11 +192,11 @@ export function CanvasToolbar({
   );
 }
 
-// Lo que más se usa va a la vista; el resto, en "Más".
-const DOCK_NODES: { type: CanvasNodeType; icon: Icon; label: string; title: string }[] = [
-  { type: "image", icon: ImageIcon, label: "Imagen", title: "Generar una imagen" },
-  { type: "video", icon: Video, label: "Video", title: "Generar un video" },
-  { type: "static-text", icon: Type, label: "Texto", title: "Texto escrito por ti, para usar como prompt" },
+// Lo que más se usa va a la vista; el resto, en "Más". En teléfono caben los `phone`.
+const DOCK_NODES: { type: CanvasNodeType; icon: Icon; label: string; title: string; phone?: boolean }[] = [
+  { type: "image", icon: ImageIcon, label: "Imagen", title: "Generar una imagen", phone: true },
+  { type: "video", icon: Video, label: "Video", title: "Generar un video", phone: true },
+  { type: "static-text", icon: Type, label: "Texto", title: "Texto escrito por ti, para usar como prompt", phone: true },
   { type: "static-image-group", icon: Images, label: "Galería", title: "Fotos subidas, para usar como referencia" },
   { type: "character", icon: UserRound, label: "Personaje", title: "Personaje con sus etapas" },
   { type: "script", icon: Sparkles, label: "Guión", title: "Guión que se separa en escenas" },
@@ -245,7 +247,7 @@ export function CanvasDock({ canvasMode, onCanvasModeChange, onAddNode, onOpenLi
     { id: "select", icon: MousePointer2, label: "Seleccionar con rectángulo (V)" },
   ] as const;
   return (
-    <div className="@container pointer-events-none flex w-full justify-center px-14">
+    <div className="@container pointer-events-none flex w-full justify-center px-2 md:px-14">
       <div role="toolbar" aria-label="Herramientas del canvas" className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-[20px] bg-card p-1.5 shadow-xl">
         {modes.map(({ id, icon: ModeIcon, label }) => (
           <button
@@ -263,8 +265,8 @@ export function CanvasDock({ canvasMode, onCanvasModeChange, onAddNode, onOpenLi
         {canEdit && (
           <>
             <div className="mx-1 h-6 w-px bg-border" />
-            {DOCK_NODES.map(({ type, icon: NodeIcon, label, title }) => (
-              <button key={type} type="button" aria-label={`Agregar ${label}`} title={title} onClick={() => onAddNode(type)} className={dockButton}>
+            {DOCK_NODES.map(({ type, icon: NodeIcon, label, title, phone }) => (
+              <button key={type} type="button" aria-label={`Agregar ${label}`} title={title} onClick={() => onAddNode(type)} className={cn(dockButton, !phone && "max-md:hidden")}>
                 <NodeIcon className="h-[18px] w-[18px]" aria-hidden /> <span className={dockLabel}>{label}</span>
               </button>
             ))}
@@ -275,6 +277,16 @@ export function CanvasDock({ canvasMode, onCanvasModeChange, onAddNode, onOpenLi
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="center" sideOffset={12} className="w-60 rounded-2xl p-2">
+                <div className="md:hidden">
+                  {DOCK_NODES.filter((n) => !n.phone).map(({ type, icon: NodeIcon, label }) => (
+                    <DropdownMenuItem key={type} className={item} onSelect={() => onAddNode(type)}>
+                      <NodeIcon className="h-4 w-4" /> {label}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuItem className={item} disabled={isExecuting} onSelect={onOpenLinkPicker}>
+                    <Link2 className="h-4 w-4" /> Vincular de otro canvas
+                  </DropdownMenuItem>
+                </div>
                 {MORE_NODES.map((group) => (
                   <div key={group.label}>
                     <DropdownMenuLabel className="px-3 pt-2 text-xs font-semibold text-muted-foreground">{group.label}</DropdownMenuLabel>
@@ -287,14 +299,14 @@ export function CanvasDock({ canvasMode, onCanvasModeChange, onAddNode, onOpenLi
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            <div className="mx-1 h-6 w-px bg-border" />
+            <div className="mx-1 h-6 w-px bg-border max-md:hidden" />
             <button
               type="button"
               aria-label="Vincular de otro canvas"
               title="Traer un Personaje, una Escena, imágenes o videos de otro canvas del proyecto (siguen al original)"
               disabled={isExecuting}
               onClick={onOpenLinkPicker}
-              className={dockButton}
+              className={cn(dockButton, "max-md:hidden")}
             >
               <Link2 className="h-[18px] w-[18px]" aria-hidden /> <span className={dockLabel}>Vincular</span>
             </button>
@@ -335,7 +347,7 @@ function SaveStatus({
       {saveStatus === "saving" ? (
         <>
           <Loader2 className="h-3 w-3 animate-spin" />
-          <span>Guardando...</span>
+          <span className="max-md:sr-only">Guardando...</span>
         </>
       ) : saveStatus === "error" ? (
         <>
@@ -345,12 +357,12 @@ function SaveStatus({
       ) : lastSavedAt ? (
         <>
           <Check className="h-3 w-3 text-green-500" />
-          <span>Guardado {formatRelativeSaved(lastSavedAt)}</span>
+          <span className="max-md:sr-only">Guardado {formatRelativeSaved(lastSavedAt)}</span>
         </>
       ) : (
         <>
           <Save className="h-3 w-3" />
-          <span>Sin cambios</span>
+          <span className="max-md:sr-only">Sin cambios</span>
         </>
       )}
     </div>

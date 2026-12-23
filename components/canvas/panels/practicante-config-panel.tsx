@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Node } from "@xyflow/react";
 import type { CanvasNodeData, TextPracticanteNodeData } from "../lib/canvas-types";
 import { useCanvasContext } from "../canvas-context";
+import { closePanelClass, sidePanelClass } from "./side-panel";
 
 interface PracticanteAgent {
   id: string;
@@ -91,7 +92,7 @@ export function PracticanteConfigPanel({
   }, [data.conversationId, node.id, onUpdateData]);
 
   return (
-    <div className="w-[360px] h-full border-l border-border bg-background flex flex-col overflow-hidden">
+    <div className={sidePanelClass}>
       {/* Header */}
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <Bot className="h-4 w-4 text-amber-400" />
@@ -119,7 +120,7 @@ export function PracticanteConfigPanel({
             </button>
           </>
         )}
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass}>
           <X className="h-4 w-4" />
         </button>
       </div>

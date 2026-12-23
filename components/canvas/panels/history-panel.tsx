@@ -195,13 +195,13 @@ export function HistoryPanel({ conversationId, isOpen, onClose, onCanvasRestored
   if (!isOpen) return null;
 
   return (
-    <div className="fixed top-0 right-0 h-full w-[400px] bg-background border-l border-border shadow-2xl z-40 flex flex-col">
+    <div className="fixed top-0 right-0 h-full w-[400px] max-w-full bg-background border-l border-border shadow-2xl z-40 flex flex-col">
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm font-semibold">Historial del canvas</span>
         </div>
-        <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onClose}>
+        <Button variant="ghost" size="sm" aria-label="Cerrar" className="h-7 w-7 p-0 max-md:-my-2 max-md:-mr-2 max-md:h-11 max-md:w-11" onClick={onClose}>
           <X className="h-4 w-4" />
         </Button>
       </div>

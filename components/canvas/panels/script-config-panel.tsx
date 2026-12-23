@@ -9,6 +9,7 @@ import type { CanvasNodeData, ScriptNodeData } from "../lib/canvas-types";
 import type { CanvasGenerationConfig } from "../canvas-workspace";
 import { useCanvasContext } from "../canvas-context";
 import { supportsTextThinking } from "@/lib/text-thinking";
+import { closePanelClass, sidePanelClass } from "./side-panel";
 
 interface ScriptConfigPanelProps {
   node: Node;
@@ -45,7 +46,7 @@ export function ScriptConfigPanel({
   const generalInfo = analysis?.generalInfo;
 
   return (
-    <div className="w-[360px] h-full border-l border-border bg-background flex flex-col overflow-hidden">
+    <div className={sidePanelClass}>
       {/* Header */}
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <Sparkles className="h-4 w-4 text-fuchsia-400" />
@@ -80,7 +81,7 @@ export function ScriptConfigPanel({
             </button>
           </>
         )}
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+        <button onClick={onClose} aria-label="Cerrar" className={closePanelClass}>
           <X className="h-4 w-4" />
         </button>
       </div>
