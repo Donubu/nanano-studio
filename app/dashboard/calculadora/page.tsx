@@ -1,336 +1,165 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calculator, Loader2, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import Link from "next/link";
+import { Loader2 } from "lucide-react";
+import { NumberField } from "@/components/dashboard/number-field";
+import { load, send } from "@/components/dashboard/send";
+import { BrandButton, FormError, PageHeader, PageLoading, QuietButton, Section } from "@/components/dashboard/ui";
+import { DEFAULT_CALCULATOR_CONFIG, type CalculatorConfig } from "@/lib/calculator-config";
 
-interface VideoConfig {
-  basePlano: number;
-  lipSync: number;
-  training: number;
-  complejo: number;
-  adaptacion: number;
-  reduccion: number;
+type Unit = "clp" | "percent";
+interface Rate {
+  path: string;
+  label: string;
+  unit: Unit;
+  hint: string;
 }
 
-interface FotoConfig {
-  baseImagen: number;
-  training: number;
-  capas: number;
-  upscale: number;
-  retouch: { b: number; m: number; c: number };
-}
+const SECTIONS: { title: string; description: string; rates: Rate[] }[] = [
+  {
+    title: "Video",
+    description: "Los porcentajes se calculan sobre el precio base.",
+    rates: [
+      { path: "video.basePlano", label: "Precio base por plano", unit: "clp", hint: "Se multiplica por la cantidad de planos." },
+      { path: "video.lipSync", label: "Lip-sync", unit: "percent", hint: "Una vez, si el video lo lleva." },
+      { path: "video.training", label: "Entrenamiento", unit: "percent", hint: "Una vez, si hay que entrenar un modelo." },
+      { path: "video.complejo", label: "Plano complejo", unit: "percent", hint: "Por cada plano complejo." },
+      { path: "video.adaptacion", label: "Adaptación", unit: "percent", hint: "Por cada adaptación de formato." },
+      { path: "video.reduccion", label: "Reducción", unit: "percent", hint: "Por cada versión más corta." },
+    ],
+  },
+  {
+    title: "Foto",
+    description: "Se multiplica por la cantidad de imágenes.",
+    rates: [
+      { path: "foto.baseImagen", label: "Precio base por imagen", unit: "clp", hint: "Generar una imagen." },
+      { path: "foto.upscale", label: "Escalado", unit: "clp", hint: "Por imagen, si se entrega en más resolución." },
+      { path: "foto.training", label: "Entrenamiento", unit: "percent", hint: "Sobre el precio base." },
+      { path: "foto.capas", label: "Entrega en capas", unit: "percent", hint: "Sobre el subtotal de la foto." },
+    ],
+  },
+  {
+    title: "Retoque manual",
+    description: "Precio por imagen retocada, según la dificultad.",
+    rates: [
+      { path: "foto.retouch.b", label: "Básico", unit: "clp", hint: "" },
+      { path: "foto.retouch.m", label: "Medio", unit: "clp", hint: "" },
+      { path: "foto.retouch.c", label: "Complejo", unit: "clp", hint: "" },
+    ],
+  },
+  {
+    title: "Tech fee",
+    description: "Se agrega al final del presupuesto. Se puede quitar en cada uno.",
+    rates: [{ path: "tech_fee", label: "Porcentaje", unit: "percent", hint: "" }],
+  },
+];
+const RATES = SECTIONS.flatMap((s) => s.rates);
 
-// Percent input: displays and edits as %, suffix %
-function PctInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const [raw, setRaw] = useState(value ? String(value) : "");
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focused) setRaw(value ? String(value) : "");
-  }, [value, focused]);
-
-  return (
-    <div className="relative">
-      <Input
-        type="text" inputMode="decimal" className="pr-8"
-        value={raw}
-        onFocus={() => { setFocused(true); setRaw(value ? String(value) : ""); }}
-        onChange={e => {
-          setRaw(e.target.value);
-          const n = Number(e.target.value);
-          if (!isNaN(n)) onChange(n);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          const n = Number(raw);
-          if (raw === "" || isNaN(n)) { onChange(0); setRaw(""); }
-          else { onChange(n); setRaw(String(n)); }
-        }}
-      />
-      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">%</span>
-    </div>
+type Values = Record<string, number | null>;
+// En pantalla los porcentajes van enteros (20); en la base, como fracción (0,2).
+const round = (n: number) => Number(n.toFixed(6));
+const toValues = (config: CalculatorConfig): Values =>
+  Object.fromEntries(
+    RATES.map(({ path, unit }) => {
+      const value = path.split(".").reduce<unknown>((o, key) => (o as Record<string, unknown>)[key], config) as number;
+      return [path, unit === "percent" ? round(value * 100) : value];
+    }),
   );
+function toConfig(values: Values): CalculatorConfig {
+  const config = structuredClone(DEFAULT_CALCULATOR_CONFIG);
+  for (const { path, unit } of RATES) {
+    const keys = path.split(".");
+    const last = keys.pop()!;
+    const target = keys.reduce<unknown>((o, key) => (o as Record<string, unknown>)[key], config) as Record<string, number>;
+    target[last] = unit === "percent" ? round((values[path] ?? 0) / 100) : (values[path] ?? 0);
+  }
+  return config;
 }
+const same = (a: Values, b: Values) => RATES.every(({ path }) => a[path] === b[path]);
+const FACTORY = toValues(DEFAULT_CALCULATOR_CONFIG);
 
-// Input with CLP formatting
-function CLPInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const [raw, setRaw] = useState(value ? value.toLocaleString("es-CL") : "");
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focused) setRaw(value ? value.toLocaleString("es-CL") : "");
-  }, [value, focused]);
-
-  const parse = (v: string) => Number(v.replace(/\./g, "").replace(/,/g, "."));
-
-  return (
-    <div className="relative">
-      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
-      <Input
-        type="text" inputMode="numeric" className="pl-7"
-        value={raw}
-        onFocus={() => { setFocused(true); setRaw(value ? String(value) : ""); }}
-        onChange={e => {
-          setRaw(e.target.value);
-          const n = parse(e.target.value);
-          if (!isNaN(n)) onChange(n);
-        }}
-        onBlur={() => {
-          setFocused(false);
-          const n = parse(raw);
-          if (raw === "" || isNaN(n)) { onChange(0); setRaw(""); }
-          else { onChange(n); setRaw(n.toLocaleString("es-CL")); }
-        }}
-      />
-    </div>
-  );
-}
-
-export default function DashboardCalculadoraPage() {
-  const [loading, setLoading] = useState(true);
+export default function CalculatorRatesPage() {
+  const [saved, setSaved] = useState<Values | null | undefined>(undefined);
+  const [values, setValues] = useState<Values>({});
+  // Al reemplazar todos los valores, los campos se arman de nuevo.
+  const [version, setVersion] = useState(0);
   const [saving, setSaving] = useState(false);
-
-  // State stores % values as human-readable (e.g. 20 = 20%), converted to/from decimal on load/save
-  const [techFee, setTechFee] = useState(5);
-  const [video, setVideo] = useState<VideoConfig>({
-    basePlano: 300000, lipSync: 20, training: 15,
-    complejo: 10, adaptacion: 10, reduccion: 10,
-  });
-  const [foto, setFoto] = useState<FotoConfig>({
-    baseImagen: 100000, training: 100, capas: 50,
-    upscale: 100000, retouch: { b: 50000, m: 100000, c: 200000 },
-  });
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await fetch("/api/calculadora/config");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.tech_fee !== undefined) setTechFee(data.tech_fee * 100);
-          if (data.video) setVideo({
-            basePlano: data.video.basePlano,
-            lipSync: data.video.lipSync * 100,
-            training: data.video.training * 100,
-            complejo: data.video.complejo * 100,
-            adaptacion: data.video.adaptacion * 100,
-            reduccion: data.video.reduccion * 100,
-          });
-          if (data.foto) setFoto({
-            baseImagen: data.foto.baseImagen,
-            training: data.foto.training * 100,
-            capas: data.foto.capas * 100,
-            upscale: data.foto.upscale,
-            retouch: data.foto.retouch,
-          });
-        }
-      } catch (err) {
-        console.error("Error loading config:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+    load<CalculatorConfig>("/api/calculadora/config").then((config) => {
+      setSaved(config && toValues(config));
+      if (config) setValues(toValues(config));
+    });
   }, []);
 
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const res = await fetch("/api/calculadora/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tech_fee: techFee / 100,
-          video: {
-            basePlano: video.basePlano,
-            lipSync: video.lipSync / 100,
-            training: video.training / 100,
-            complejo: video.complejo / 100,
-            adaptacion: video.adaptacion / 100,
-            reduccion: video.reduccion / 100,
-          },
-          foto: {
-            baseImagen: foto.baseImagen,
-            training: foto.training / 100,
-            capas: foto.capas / 100,
-            upscale: foto.upscale,
-            retouch: foto.retouch,
-          },
-        }),
-      });
-      if (res.ok) {
-        alert("Configuración guardada");
-      } else {
-        alert("Error al guardar");
-      }
-    } catch {
-      alert("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
-  };
+  if (saved === undefined) return <PageLoading />;
+  if (saved === null) return <p className="text-muted-foreground">No se pudieron cargar las tarifas. Recarga la página.</p>;
 
-  const handleRestore = async () => {
-    if (!confirm("¿Restaurar todos los valores de fábrica?")) return;
-    setSaving(true);
-    try {
-      const res = await fetch("/api/calculadora/config", { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        setTechFee(data.tech_fee * 100);
-        setVideo({
-          basePlano: data.video.basePlano,
-          lipSync: data.video.lipSync * 100,
-          training: data.video.training * 100,
-          complejo: data.video.complejo * 100,
-          adaptacion: data.video.adaptacion * 100,
-          reduccion: data.video.reduccion * 100,
-        });
-        setFoto({
-          baseImagen: data.foto.baseImagen,
-          training: data.foto.training * 100,
-          capas: data.foto.capas * 100,
-          upscale: data.foto.upscale,
-          retouch: data.foto.retouch,
-        });
-        alert("Valores restaurados");
-      }
-    } catch {
-      alert("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
+  const changed = !same(values, saved);
+  const invalid = RATES.some(({ path }) => values[path] === null);
+  const replace = (next: Values) => {
+    setValues(next);
+    setVersion((v) => v + 1);
+    setDone(false);
+    setError(null);
   };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  const save = async () => {
+    setSaving(true);
+    const failed = await send("/api/calculadora/config", "PUT", toConfig(values));
+    setSaving(false);
+    setError(failed);
+    setDone(!failed);
+    if (!failed) setSaved(values);
+  };
 
   return (
-    <div>
-      <div className="flex items-center gap-3 mb-6">
-        <Calculator className="h-8 w-8 text-primary" />
-        <div>
-          <h1 className="font-display text-[32px] leading-tight">Calculadora IA - Configuración</h1>
-          <p className="text-muted-foreground text-sm">Valores predeterminados para presupuestos</p>
+    <div className="space-y-10">
+      <PageHeader title="Calculadora IA" description="Tarifas con las que se arman los presupuestos nuevos">
+        <QuietButton asChild><Link href="/calculadora">Ver presupuestos</Link></QuietButton>
+      </PageHeader>
+      <form
+        className="max-w-4xl space-y-10"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        {SECTIONS.map((section) => (
+          <Section key={section.title} title={section.title} description={section.description}>
+            <div className="grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+              {section.rates.map((r) => (
+                <NumberField
+                  key={`${r.path}-${version}`}
+                  label={r.label}
+                  hint={r.hint}
+                  unit={r.unit}
+                  value={values[r.path]}
+                  onChange={(value) => {
+                    setValues((v) => ({ ...v, [r.path]: value }));
+                    setDone(false);
+                  }}
+                />
+              ))}
+            </div>
+          </Section>
+        ))}
+        <div className="sticky bottom-0 z-10 space-y-3 border-t bg-background py-4">
+          <FormError>{error}</FormError>
+          <div className="flex flex-wrap items-center gap-2">
+            <BrandButton type="submit" disabled={!changed || invalid || saving}>
+              {saving && <Loader2 className="animate-spin" aria-hidden />} Guardar
+            </BrandButton>
+            {changed && <QuietButton type="button" disabled={saving} onClick={() => replace(saved)}>Descartar cambios</QuietButton>}
+            {!same(values, FACTORY) && <QuietButton type="button" disabled={saving} onClick={() => replace(FACTORY)}>Usar valores de fábrica</QuietButton>}
+            <p role="status" className="px-2 text-sm text-muted-foreground">
+              {invalid ? "Falta completar un valor." : done && !changed ? "Tarifas guardadas." : changed ? "Hay cambios sin guardar." : ""}
+            </p>
+          </div>
         </div>
-      </div>
-
-      <div className="max-w-2xl space-y-6">
-        {/* Video Config */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Video</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <Label>Costo Base por Plano</Label>
-              <CLPInput value={video.basePlano} onChange={v => setVideo({ ...video, basePlano: v })} />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Lip-Sync</Label>
-                <PctInput value={video.lipSync} onChange={v => setVideo({ ...video, lipSync: v })} />
-              </div>
-              <div>
-                <Label>Training</Label>
-                <PctInput value={video.training} onChange={v => setVideo({ ...video, training: v })} />
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div>
-                <Label>Recargo Complejo</Label>
-                <PctInput value={video.complejo} onChange={v => setVideo({ ...video, complejo: v })} />
-              </div>
-              <div>
-                <Label>Adaptación</Label>
-                <PctInput value={video.adaptacion} onChange={v => setVideo({ ...video, adaptacion: v })} />
-              </div>
-              <div>
-                <Label>Reducción</Label>
-                <PctInput value={video.reduccion} onChange={v => setVideo({ ...video, reduccion: v })} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Foto Config */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Foto</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <Label>Costo Base por Imagen</Label>
-              <CLPInput value={foto.baseImagen} onChange={v => setFoto({ ...foto, baseImagen: v })} />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Training</Label>
-                <PctInput value={foto.training} onChange={v => setFoto({ ...foto, training: v })} />
-              </div>
-              <div>
-                <Label>Capas</Label>
-                <PctInput value={foto.capas} onChange={v => setFoto({ ...foto, capas: v })} />
-              </div>
-            </div>
-            <div>
-              <Label>Costo Escalado</Label>
-              <CLPInput value={foto.upscale} onChange={v => setFoto({ ...foto, upscale: v })} />
-            </div>
-            <div>
-              <Label className="text-primary text-sm">Retoque Manual</Label>
-              <div className="grid grid-cols-3 gap-4 mt-2">
-                <div>
-                  <Label>Básico</Label>
-                  <CLPInput value={foto.retouch.b} onChange={v => setFoto({ ...foto, retouch: { ...foto.retouch, b: v } })} />
-                </div>
-                <div>
-                  <Label>Medio</Label>
-                  <CLPInput value={foto.retouch.m} onChange={v => setFoto({ ...foto, retouch: { ...foto.retouch, m: v } })} />
-                </div>
-                <div>
-                  <Label>Complejo</Label>
-                  <CLPInput value={foto.retouch.c} onChange={v => setFoto({ ...foto, retouch: { ...foto.retouch, c: v } })} />
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Tech Fee */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">General</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div>
-              <Label>Tech Fee</Label>
-              <PctInput value={techFee} onChange={setTechFee} />
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Actions */}
-        <div className="flex gap-3">
-          <Button onClick={handleSave} disabled={saving}>
-            {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            Guardar Cambios
-          </Button>
-          <Button variant="outline" onClick={handleRestore} disabled={saving}>
-            <RotateCcw className="h-4 w-4 mr-2" />
-            Restaurar Fábrica
-          </Button>
-        </div>
-      </div>
+      </form>
     </div>
   );
 }

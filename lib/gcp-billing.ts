@@ -1,23 +1,19 @@
 /**
- * GCP Billing Integration
- * Syncs billing data from BigQuery to local MySQL database
+ * Costos de Google Cloud: se copian desde el export de facturación en BigQuery a
+ * `gcp_daily_costs` (una fila por día y producto).
  */
 
 import { BigQuery } from "@google-cloud/bigquery";
+import type { RowDataPacket } from "mysql2";
 import pool from "@/lib/db";
-import { RowDataPacket, ResultSetHeader } from "mysql2";
+import type { DateRange } from "@/lib/mcp/usage";
 
-// Initialize BigQuery client
-const bigquery = new BigQuery({
-  projectId: process.env.GCP_BILLING_PROJECT || process.env.GOOGLE_CLOUD_PROJECT,
-  keyFilename: process.env.GOOGLE_APPLICATION_CREDENTIALS,
-});
+const PROJECT = process.env.GCP_BILLING_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
 
-// Environment configuration
-const BILLING_ACCOUNT_ID = process.env.GCP_BILLING_ACCOUNT_ID?.replace(/-/g, "_");
-const BILLING_DATASET = process.env.GCP_BILLING_DATASET || "billing_export";
-const BILLING_PROJECT = process.env.GCP_BILLING_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
-const BILLING_LOCATION = process.env.GCP_BILLING_LOCATION || "US";
+// Se trae siempre más de un año: la consulta pesa pocos MB y así cada sincronización
+// llena los días que faltaban y corrige los que Google ajustó después.
+const SYNC_DAYS = 400;
+const INSERT_ROWS = 500;
 
 interface BillingRow {
   cost_date: { value: string };
@@ -32,400 +28,141 @@ interface BillingRow {
   net_cost: number;
   usage_amount: number | null;
   usage_unit: string | null;
-  currency: string;
+  currency: string | null;
 }
 
-interface GcpDailyCost extends RowDataPacket {
-  id: number;
-  cost_date: string;
-  service_id: string;
-  service_description: string;
-  sku_id: string | null;
-  sku_description: string | null;
-  project_id: string | null;
-  location: string | null;
-  cost: number;
-  credits: number;
-  net_cost: number;
-  usage_amount: number | null;
-  usage_unit: string | null;
-  currency: string;
-  synced_at: string;
+export function isBillingConfigured(): boolean {
+  return Boolean(process.env.GCP_BILLING_ACCOUNT_ID && process.env.GCP_BILLING_DATASET && PROJECT);
 }
 
-interface SyncResult {
-  success: boolean;
-  recordsSynced: number;
-  totalCost: number;
-  error?: string;
-}
+export type SyncResult = { success: true; records: number } | { success: false; error: string };
 
-interface CostSummary {
-  today: number;
-  yesterday: number;
-  thisMonth: number;
-  lastMonth: number;
-  byService: Array<{
-    service_id: string;
-    service_description: string;
-    total_cost: number;
-  }>;
-}
-
-/**
- * Format a Date as YYYY-MM-DD in local timezone (America/Santiago)
- * Avoids the UTC offset issue of toISOString() which shifts dates by -3h
- */
-function formatLocalDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Get the full BigQuery table name for billing data
- */
-function getBillingTableName(): string {
-  if (!BILLING_ACCOUNT_ID) {
-    throw new Error("GCP_BILLING_ACCOUNT_ID is not configured");
-  }
-  return `\`${BILLING_PROJECT}.${BILLING_DATASET}.gcp_billing_export_v1_${BILLING_ACCOUNT_ID}\``;
-}
-
-/**
- * Sync costs from BigQuery to local database
- * @param daysBack - Number of days to sync (default: 2 for today and yesterday)
- */
-export async function syncGcpCosts(daysBack: number = 2): Promise<SyncResult> {
+export async function syncGcpCosts(days = SYNC_DAYS): Promise<SyncResult> {
   const startedAt = new Date();
-
   try {
-    const tableName = getBillingTableName();
+    if (!isBillingConfigured()) throw new Error("Falta configurar GCP_BILLING_ACCOUNT_ID, GCP_BILLING_DATASET o GCP_BILLING_PROJECT");
+    const account = process.env.GCP_BILLING_ACCOUNT_ID!.replace(/-/g, "_");
+    const bigquery = new BigQuery({ projectId: PROJECT, keyFilename: process.env.GOOGLE_APPLICATION_CREDENTIALS });
+    // Una fila por día, servicio y producto: la misma clave única de la tabla. Con
+    // proyecto o región en el GROUP BY, una región pisaría el costo de la otra.
+    const [rows] = await bigquery.query({
+      query: `
+        SELECT DATE(usage_start_time, "America/Santiago") AS cost_date,
+               service.id AS service_id, ANY_VALUE(service.description) AS service_description,
+               IFNULL(sku.id, "") AS sku_id, ANY_VALUE(sku.description) AS sku_description,
+               ANY_VALUE(project.id) AS project_id, ANY_VALUE(location.location) AS location,
+               SUM(cost) AS cost,
+               SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)) AS credits,
+               SUM(cost) + IFNULL(SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)), 0) AS net_cost,
+               SUM(usage.amount) AS usage_amount, ANY_VALUE(usage.unit) AS usage_unit, ANY_VALUE(currency) AS currency
+        FROM \`${PROJECT}.${process.env.GCP_BILLING_DATASET}.gcp_billing_export_v1_${account}\`
+        WHERE DATE(usage_start_time, "America/Santiago") >= DATE_SUB(CURRENT_DATE("America/Santiago"), INTERVAL @days DAY)
+        GROUP BY cost_date, service_id, sku_id
+        HAVING net_cost != 0`,
+      params: { days },
+      location: process.env.GCP_BILLING_LOCATION || "US",
+    });
 
-    // Query BigQuery for billing data
-    const query = `
-      SELECT
-        DATE(usage_start_time, "America/Santiago") as cost_date,
-        service.id as service_id,
-        service.description as service_description,
-        sku.id as sku_id,
-        sku.description as sku_description,
-        project.id as project_id,
-        location.location as location,
-        SUM(cost) as cost,
-        SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)) as credits,
-        SUM(cost) + IFNULL(SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)), 0) as net_cost,
-        SUM(usage.amount) as usage_amount,
-        ANY_VALUE(usage.unit) as usage_unit,
-        ANY_VALUE(currency) as currency
-      FROM ${tableName}
-      WHERE DATE(usage_start_time, "America/Santiago") >= DATE_SUB(CURRENT_DATE("America/Santiago"), INTERVAL @daysBack DAY)
-      GROUP BY 1, 2, 3, 4, 5, 6, 7
-      HAVING net_cost != 0
-      ORDER BY cost_date DESC, net_cost DESC
-    `;
-
-    const options = {
-      query,
-      params: { daysBack },
-      location: BILLING_LOCATION,
-    };
-
-    const [rows] = await bigquery.query(options);
-    const billingRows = rows as BillingRow[];
-
-    if (billingRows.length === 0) {
-      // Log successful sync with no data
-      await logSync(startedAt, 0, 0, "success");
-      return { success: true, recordsSynced: 0, totalCost: 0 };
+    const values = (rows as BillingRow[]).map((r) => [
+      r.cost_date.value, r.service_id, r.service_description, r.sku_id, r.sku_description, r.project_id, r.location,
+      r.cost || 0, r.credits || 0, r.net_cost, r.usage_amount, r.usage_unit, r.currency || "USD",
+    ]);
+    // Lo que esta pasada no toca dentro del tramo ya no existe en Google (lo movió de día
+    // o de producto): se quita, o quedaría contado dos veces.
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [[clock]] = await connection.query<RowDataPacket[]>("SELECT NOW() AS now");
+      for (let i = 0; i < values.length; i += INSERT_ROWS) {
+        await connection.query(
+          `INSERT INTO gcp_daily_costs
+             (cost_date, service_id, service_description, sku_id, sku_description, project_id, location,
+              cost, credits, net_cost, usage_amount, usage_unit, currency)
+           VALUES ?
+           ON DUPLICATE KEY UPDATE
+             service_description = VALUES(service_description), sku_description = VALUES(sku_description),
+             project_id = VALUES(project_id), location = VALUES(location),
+             cost = VALUES(cost), credits = VALUES(credits), net_cost = VALUES(net_cost),
+             usage_amount = VALUES(usage_amount), usage_unit = VALUES(usage_unit), currency = VALUES(currency),
+             synced_at = CURRENT_TIMESTAMP`,
+          [values.slice(i, i + INSERT_ROWS)],
+        );
+      }
+      if (values.length) {
+        const first = values.reduce((min, v) => (String(v[0]) < min ? String(v[0]) : min), String(values[0][0]));
+        await connection.query("DELETE FROM gcp_daily_costs WHERE cost_date >= ? AND synced_at < ?", [first, clock.now]);
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-
-    // Upsert each row into MySQL
-    let totalCost = 0;
-    for (const row of billingRows) {
-      const costDate = row.cost_date.value;
-      const netCost = row.net_cost || 0;
-      totalCost += netCost;
-
-      await pool.execute(
-        `INSERT INTO gcp_daily_costs
-         (cost_date, service_id, service_description, sku_id, sku_description,
-          project_id, location, cost, credits, net_cost, usage_amount, usage_unit, currency)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           service_description = VALUES(service_description),
-           sku_description = VALUES(sku_description),
-           project_id = VALUES(project_id),
-           location = VALUES(location),
-           cost = VALUES(cost),
-           credits = VALUES(credits),
-           net_cost = VALUES(net_cost),
-           usage_amount = VALUES(usage_amount),
-           usage_unit = VALUES(usage_unit),
-           currency = VALUES(currency),
-           synced_at = CURRENT_TIMESTAMP`,
-        [
-          costDate,
-          row.service_id,
-          row.service_description,
-          row.sku_id,
-          row.sku_description,
-          row.project_id,
-          row.location,
-          row.cost || 0,
-          row.credits || 0,
-          netCost,
-          row.usage_amount,
-          row.usage_unit,
-          row.currency || "USD",
-        ]
-      );
-    }
-
-    // Log successful sync
-    await logSync(startedAt, billingRows.length, totalCost, "success");
-
-    return {
-      success: true,
-      recordsSynced: billingRows.length,
-      totalCost,
-    };
+    await logSync(startedAt, values.length, values.reduce((sum, v) => sum + Number(v[9]), 0));
+    return { success: true, records: values.length };
   } catch (error) {
-    // Extract detailed error information
-    let errorMessage = "Unknown error";
-    let errorDetails = "";
-
-    if (error instanceof Error) {
-      errorMessage = error.message;
-      errorDetails = error.stack || "";
-      // Check for BigQuery specific error properties
-      const bqError = error as Error & { code?: string; errors?: Array<{ message: string }> };
-      if (bqError.code) {
-        errorMessage = `[${bqError.code}] ${errorMessage}`;
-      }
-      if (bqError.errors && Array.isArray(bqError.errors)) {
-        errorDetails = bqError.errors.map(e => e.message).join("; ");
-        errorMessage = `${errorMessage} - ${errorDetails}`;
-      }
-    } else if (typeof error === "object" && error !== null) {
-      errorMessage = JSON.stringify(error);
-    } else {
-      errorMessage = String(error);
-    }
-
-    console.error("Error syncing GCP costs:", errorMessage, errorDetails);
-
-    // Log failed sync
-    await logSync(startedAt, 0, 0, "error", errorMessage);
-
-    return {
-      success: false,
-      recordsSynced: 0,
-      totalCost: 0,
-      error: errorMessage,
-    };
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("Error al traer los costos de Google:", error);
+    await logSync(startedAt, 0, 0, message);
+    return { success: false, error: message };
   }
 }
 
-/**
- * Log sync operation to database
- */
-async function logSync(
-  startedAt: Date,
-  recordsSynced: number,
-  totalCost: number,
-  status: "success" | "error" | "partial",
-  errorMessage?: string
-): Promise<void> {
+async function logSync(startedAt: Date, records: number, totalCost: number, error?: string) {
   try {
     await pool.execute(
-      `INSERT INTO gcp_sync_log
-       (sync_date, records_synced, total_cost, status, error_message, started_at, completed_at)
+      `INSERT INTO gcp_sync_log (sync_date, records_synced, total_cost, status, error_message, started_at, completed_at)
        VALUES (CURDATE(), ?, ?, ?, ?, ?, NOW())`,
-      [recordsSynced, totalCost, status, errorMessage || null, startedAt]
+      [records, totalCost, error ? "error" : "success", error ?? null, startedAt],
     );
   } catch (err) {
-    console.error("Error logging sync:", err);
+    console.error("Error al registrar la sincronización:", err);
   }
 }
 
-/**
- * Get costs for a specific date
- */
-export async function getGcpDailyCosts(date: Date): Promise<GcpDailyCost[]> {
-  const dateStr = formatLocalDate(date);
-
-  const [rows] = await pool.execute<GcpDailyCost[]>(
-    `SELECT * FROM gcp_daily_costs
-     WHERE cost_date = ?
-     ORDER BY net_cost DESC`,
-    [dateStr]
-  );
-
-  return rows;
+export interface GoogleCosts {
+  range: { from: string; to: string };
+  total: number;
+  days: { date: string; cost: number }[];
+  services: { name: string; cost: number }[];
+  /** Lo que más costó, por producto facturado. */
+  products: { name: string; service: string; cost: number }[];
+  thisMonth: number;
+  lastMonth: number;
+  /** Último día con costos cargados. */
+  until: string | null;
+  lastSync: { at: string; ok: boolean; error: string | null } | null;
 }
 
-/**
- * Get costs for a date range
- */
-export async function getGcpCostsByRange(
-  startDate: Date,
-  endDate: Date,
-  serviceFilter?: string
-): Promise<GcpDailyCost[]> {
-  const startStr = formatLocalDate(startDate);
-  const endStr = formatLocalDate(endDate);
-
-  let query = `
-    SELECT * FROM gcp_daily_costs
-    WHERE cost_date BETWEEN ? AND ?
-  `;
-  const params: (string | undefined)[] = [startStr, endStr];
-
-  if (serviceFilter) {
-    query += ` AND service_id = ?`;
-    params.push(serviceFilter);
-  }
-
-  query += ` ORDER BY cost_date DESC, net_cost DESC`;
-
-  const [rows] = await pool.execute<GcpDailyCost[]>(query, params);
-  return rows;
-}
-
-/**
- * Get aggregated costs by service for a date range
- */
-export async function getGcpCostsByService(
-  startDate: Date,
-  endDate: Date
-): Promise<Array<{ service_id: string; service_description: string; total_cost: number }>> {
-  const startStr = formatLocalDate(startDate);
-  const endStr = formatLocalDate(endDate);
-
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT
-       service_id,
-       service_description,
-       SUM(net_cost) as total_cost
-     FROM gcp_daily_costs
-     WHERE cost_date BETWEEN ? AND ?
-     GROUP BY service_id, service_description
-     ORDER BY total_cost DESC`,
-    [startStr, endStr]
-  );
-
-  return rows.map((row) => ({
-    service_id: row.service_id,
-    service_description: row.service_description,
-    total_cost: Number(row.total_cost),
-  }));
-}
-
-/**
- * Get daily totals for a date range
- */
-export async function getGcpDailyTotals(
-  startDate: Date,
-  endDate: Date
-): Promise<Array<{ date: string; total_cost: number }>> {
-  const startStr = formatLocalDate(startDate);
-  const endStr = formatLocalDate(endDate);
-
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT
-       cost_date as date,
-       SUM(net_cost) as total_cost
-     FROM gcp_daily_costs
-     WHERE cost_date BETWEEN ? AND ?
-     GROUP BY cost_date
-     ORDER BY cost_date ASC`,
-    [startStr, endStr]
-  );
-
-  return rows.map((row) => ({
-    date: row.date,
-    total_cost: Number(row.total_cost),
-  }));
-}
-
-/**
- * Get cost summary (today, yesterday, this month, last month)
- */
-export async function getGcpCostsSummary(): Promise<CostSummary> {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-
-  const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const lastMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
-
-  // Get totals
-  const [todayResult] = await pool.execute<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(net_cost), 0) as total FROM gcp_daily_costs WHERE cost_date = ?`,
-    [formatLocalDate(today)]
-  );
-
-  const [yesterdayResult] = await pool.execute<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(net_cost), 0) as total FROM gcp_daily_costs WHERE cost_date = ?`,
-    [formatLocalDate(yesterday)]
-  );
-
-  const [thisMonthResult] = await pool.execute<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(net_cost), 0) as total FROM gcp_daily_costs WHERE cost_date >= ?`,
-    [formatLocalDate(thisMonthStart)]
-  );
-
-  const [lastMonthResult] = await pool.execute<RowDataPacket[]>(
-    `SELECT COALESCE(SUM(net_cost), 0) as total FROM gcp_daily_costs WHERE cost_date BETWEEN ? AND ?`,
-    [formatLocalDate(lastMonthStart), formatLocalDate(lastMonthEnd)]
-  );
-
-  // Get by service for this month
-  const byService = await getGcpCostsByService(thisMonthStart, today);
-
+export async function getGoogleCosts(range: DateRange, months: { current: DateRange; previous: DateRange }): Promise<GoogleCosts> {
+  const select = async (sql: string, params: (string | null)[] = []) => (await pool.query<RowDataPacket[]>(sql, params))[0];
+  const when = range.from ? "cost_date BETWEEN ? AND ?" : "cost_date <= ?";
+  const params = range.from ? [range.from, range.to] : [range.to];
+  const monthTotal = "COALESCE(SUM(CASE WHEN cost_date BETWEEN ? AND ? THEN net_cost END), 0)";
+  const [days, services, products, totals, syncs] = await Promise.all([
+    select(`SELECT cost_date AS date, SUM(net_cost) AS cost FROM gcp_daily_costs WHERE ${when} GROUP BY cost_date ORDER BY cost_date`, params),
+    select(`SELECT MAX(service_description) AS name, SUM(net_cost) AS cost FROM gcp_daily_costs WHERE ${when} GROUP BY service_id ORDER BY cost DESC`, params),
+    select(
+      `SELECT MAX(sku_description) AS name, MAX(service_description) AS service, SUM(net_cost) AS cost
+       FROM gcp_daily_costs WHERE ${when} GROUP BY service_id, sku_id ORDER BY cost DESC LIMIT 30`,
+      params,
+    ),
+    select(`SELECT ${monthTotal} AS current, ${monthTotal} AS previous, MAX(cost_date) AS until FROM gcp_daily_costs`, [
+      months.current.from, months.current.to, months.previous.from, months.previous.to,
+    ]),
+    select("SELECT completed_at, status, error_message FROM gcp_sync_log ORDER BY id DESC LIMIT 1"),
+  ]);
+  const daily = days.map((d) => ({ date: String(d.date).slice(0, 10), cost: Number(d.cost) }));
   return {
-    today: Number(todayResult[0]?.total) || 0,
-    yesterday: Number(yesterdayResult[0]?.total) || 0,
-    thisMonth: Number(thisMonthResult[0]?.total) || 0,
-    lastMonth: Number(lastMonthResult[0]?.total) || 0,
-    byService,
+    range: { from: range.from ?? daily[0]?.date ?? range.to, to: range.to },
+    total: daily.reduce((sum, d) => sum + d.cost, 0),
+    days: daily,
+    services: services.map((s) => ({ name: s.name, cost: Number(s.cost) })),
+    products: products.map((p) => ({ name: p.name || "Sin detalle", service: p.service, cost: Number(p.cost) })),
+    thisMonth: Number(totals[0].current),
+    lastMonth: Number(totals[0].previous),
+    until: totals[0].until ? String(totals[0].until).slice(0, 10) : null,
+    lastSync: syncs[0] ? { at: syncs[0].completed_at, ok: syncs[0].status === "success", error: syncs[0].error_message } : null,
   };
-}
-
-/**
- * Get last sync info
- */
-export async function getLastSyncInfo(): Promise<{
-  lastSync: string | null;
-  status: string | null;
-  recordsSynced: number;
-} | null> {
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT completed_at, status, records_synced
-     FROM gcp_sync_log
-     ORDER BY completed_at DESC
-     LIMIT 1`
-  );
-
-  if (rows.length === 0) return null;
-
-  return {
-    lastSync: rows[0].completed_at,
-    status: rows[0].status,
-    recordsSynced: rows[0].records_synced,
-  };
-}
-
-/**
- * Check if BigQuery billing export is configured
- */
-export function isBillingConfigured(): boolean {
-  return !!(
-    process.env.GCP_BILLING_ACCOUNT_ID &&
-    process.env.GCP_BILLING_DATASET &&
-    (process.env.GCP_BILLING_PROJECT || process.env.GOOGLE_CLOUD_PROJECT)
-  );
 }

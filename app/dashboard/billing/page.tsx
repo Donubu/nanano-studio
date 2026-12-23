@@ -1,543 +1,141 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Loader2,
-  DollarSign,
-  RefreshCw,
-  Cloud,
-  Calendar,
-  AlertCircle,
-  CheckCircle,
-  TrendingUp,
-} from "lucide-react";
-import {
-  LineChart,
-  Line,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
+import { useEffect, useMemo, useState } from "react";
+import { CloudDownload, Loader2 } from "lucide-react";
+import { Figure, TimeChart, usd } from "@/components/dashboard/activity";
+import { PeriodPicker, periodQuery, type PeriodValue } from "@/components/dashboard/period";
+import { load, send } from "@/components/dashboard/send";
+import { BrandButton, EmptyRow, FilterTabs, FormError, PageHeader, PageLoading } from "@/components/dashboard/ui";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn, formatDateLocal } from "@/lib/utils";
+import type { GoogleCosts } from "@/lib/gcp-billing";
 
-interface ServiceCost {
-  service_id: string;
-  service_description: string;
-  total_cost: number;
-}
-
-interface DailyTotal {
-  date: string;
-  total_cost: number;
-}
-
-interface Summary {
-  today: number;
-  yesterday: number;
-  thisMonth: number;
-  lastMonth: number;
-  byService: ServiceCost[];
-}
-
-interface LastSync {
-  lastSync: string | null;
-  status: string | null;
-  recordsSynced: number;
-}
-
-interface SummaryResponse {
+interface Costs extends GoogleCosts {
   configured: boolean;
-  message?: string;
-  summary?: Summary;
-  dailyTotals?: DailyTotal[];
-  lastSync?: LastSync | null;
 }
 
-const COLORS = ["#8b5cf6", "#06b6d4", "#10b981", "#f59e0b", "#ec4899", "#3b82f6", "#ef4444", "#84cc16"];
+// Los créditos y descuentos de Google llegan como costos negativos.
+const money = (n: number) => (n < 0 ? `−${usd(-n)}` : n > 0 && n < 0.01 ? "< US$0,01" : usd(n));
 
-type PeriodType = "1" | "7" | "30" | "90" | "all" | "custom";
-
-export default function BillingPage() {
-  const [data, setData] = useState<SummaryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+export default function GoogleCostsPage() {
+  const [period, setPeriod] = useState<PeriodValue>({ id: "30", from: "", to: "" });
+  const [version, setVersion] = useState(0);
+  const [result, setResult] = useState<{ key: string; costs: Costs | null } | null>(null);
+  const [group, setGroup] = useState<"services" | "products">("services");
   const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [period, setPeriod] = useState<PeriodType>("30");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
-    try {
-      let url = `/api/admin/gcp-costs/summary?period=${period}`;
-      if (period === "custom" && dateFrom && dateTo) {
-        url = `/api/admin/gcp-costs/summary?period=custom&date_from=${dateFrom}&date_to=${dateTo}`;
-      }
-      const res = await fetch(url);
-      if (res.ok) {
-        const result = await res.json();
-        setData(result);
-      }
-    } catch (err) {
-      console.error("Error fetching billing data:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [period, dateFrom, dateTo]);
+  const query = useMemo(() => {
+    const params = periodQuery(period);
+    return params && new URLSearchParams(params).toString();
+  }, [period]);
 
   useEffect(() => {
-    if (period === "custom" && (!dateFrom || !dateTo)) return;
-    fetchData();
-  }, [fetchData]);
-
-  const handleSync = async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      // Para "all" o "custom" el sync no puede traer infinito: la API capa en 30.
-      const syncDays = period === "all" || period === "custom" ? "30" : period;
-      const res = await fetch(`/api/admin/gcp-costs/sync?days=${syncDays}`, {
-        method: "POST",
-      });
-      const result = await res.json();
-      if (res.ok) {
-        // Refresh data after sync
-        await fetchData();
-      } else {
-        const errorMsg = result.details || result.error || "Error desconocido al sincronizar";
-        console.error("Sync error:", result);
-        setSyncError(errorMsg);
-      }
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : "Error de conexión";
-      console.error("Error syncing:", err);
-      setSyncError(errorMsg);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const formatCost = (cost: number) => {
-    if (cost === 0) return "$0.00";
-    if (Math.abs(cost) < 0.01) return `$${cost.toFixed(4)}`;
-    if (Math.abs(cost) < 1) return `$${cost.toFixed(3)}`;
-    return `$${cost.toFixed(2)}`;
-  };
-
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString("es-CL", { month: "short", day: "numeric" });
-  };
-
-  const formatLastSync = (dateStr: string | null) => {
-    if (!dateStr) return "Nunca";
-    const date = new Date(dateStr);
-    return date.toLocaleString("es-CL", {
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
+    if (!query) return;
+    let cancelled = false;
+    load<Costs>(`/api/admin/gcp-costs/summary?${query}`).then((costs) => {
+      if (!cancelled) setResult((old) => ({ key: `${query}#${version}`, costs: costs ?? old?.costs ?? null }));
     });
-  };
-
-  const getServiceName = (description: string) => {
-    // Shorten long service names
-    const nameMap: Record<string, string> = {
-      "Cloud AI Platform": "Vertex AI",
-      "Cloud Storage": "Storage",
-      "BigQuery": "BigQuery",
-      "Cloud Text-to-Speech API": "Text-to-Speech",
-      "Generative Language API": "Gemini API",
+    return () => {
+      cancelled = true;
     };
-    return nameMap[description] || description.replace("Cloud ", "").replace(" API", "");
+  }, [query, version]);
+
+  const sync = async () => {
+    setSyncing(true);
+    setError(await send("/api/admin/gcp-costs/sync", "POST"));
+    setSyncing(false);
+    setVersion((v) => v + 1);
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  // Not configured state
-  if (!data?.configured) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="font-display text-[32px] leading-tight flex items-center gap-2">
-            <Cloud className="h-6 w-6 text-primary" />
-            Facturación GCP
-          </h1>
-          <p className="text-muted-foreground">
-            Costos de Google Cloud Platform
-          </p>
-        </div>
-
-        <Card className="bg-card border-border/50">
-          <CardContent className="pt-6">
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <AlertCircle className="h-16 w-16 text-amber-400 mb-4" />
-              <h3 className="text-lg font-medium mb-2">Configuración Requerida</h3>
-              <p className="text-muted-foreground max-w-md mb-6">
-                Para ver los costos de GCP, debes habilitar el export de billing a BigQuery en la consola de Google Cloud.
-              </p>
-              <div className="text-left bg-muted p-4 rounded-lg text-sm">
-                <p className="font-medium mb-2">Pasos:</p>
-                <ol className="list-decimal list-inside space-y-1 text-muted-foreground">
-                  <li>Crear un dataset en BigQuery llamado <code className="bg-background px-1 rounded">billing_export</code></li>
-                  <li>Ir a Billing → Billing export en GCP Console</li>
-                  <li>Habilitar "Standard usage cost" export</li>
-                  <li>Esperar 24-48 horas para datos iniciales</li>
-                </ol>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  const summary = data.summary;
-  const dailyTotals = data.dailyTotals || [];
-  const lastSync = data.lastSync;
+  const costs = result?.costs;
+  const updating = !!query && result?.key !== `${query}#${version}`;
+  const rows = costs ? (group === "services" ? costs.services.map((s) => ({ ...s, service: null })) : costs.products) : [];
+  const status = costs && [
+    costs.until ? `Costos cargados hasta el ${formatDateLocal(costs.until)}` : "Todavía no hay costos cargados",
+    costs.lastSync && (costs.lastSync.ok ? `se trajeron el ${formatDateLocal(costs.lastSync.at)}` : `el último intento, el ${formatDateLocal(costs.lastSync.at)}, falló`),
+  ].filter(Boolean).join("; ");
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-[32px] leading-tight flex items-center gap-2">
-            <Cloud className="h-6 w-6 text-primary" />
-            Facturación GCP
-          </h1>
-          <p className="text-muted-foreground">
-            Costos de Google Cloud Platform
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {/* Last sync info */}
-          <div className="text-right text-xs text-muted-foreground">
-            <div className="flex items-center gap-1">
-              {lastSync?.status === "success" ? (
-                <CheckCircle className="h-3 w-3 text-green-400" />
-              ) : (
-                <AlertCircle className="h-3 w-3 text-amber-400" />
-              )}
-              Última sync: {formatLastSync(lastSync?.lastSync || null)}
-            </div>
-            {lastSync?.recordsSynced !== undefined && (
-              <div>{lastSync.recordsSynced} registros</div>
-            )}
-          </div>
-
-          {/* Period selector */}
-          <Select value={period} onValueChange={(v) => setPeriod(v as PeriodType)}>
-            <SelectTrigger className="w-[120px] bg-muted border-border/50">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="1">Hoy</SelectItem>
-              <SelectItem value="7">7 días</SelectItem>
-              <SelectItem value="30">30 días</SelectItem>
-              <SelectItem value="90">90 días</SelectItem>
-              <SelectItem value="all">Todo el tiempo</SelectItem>
-              <SelectItem value="custom">Rango</SelectItem>
-            </SelectContent>
-          </Select>
-          {period === "custom" && (
-            <div className="flex items-center gap-1.5">
-              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="text-xs bg-muted border border-border/50 rounded-md px-2 py-1.5 text-foreground" />
-              <span className="text-xs text-muted-foreground">a</span>
-              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="text-xs bg-muted border border-border/50 rounded-md px-2 py-1.5 text-foreground" />
-            </div>
+    <div className="space-y-8">
+      <div className="space-y-4">
+        <PageHeader title="Costos de Google" description="Lo que cobra Google Cloud: IA, servidores y almacenamiento">
+          {costs?.configured && (
+            <BrandButton onClick={sync} disabled={syncing}>
+              {syncing ? <Loader2 className="animate-spin" aria-hidden /> : <CloudDownload aria-hidden />}
+              {syncing ? "Trayendo costos…" : "Traer costos de Google"}
+            </BrandButton>
           )}
-
-          {/* Sync button */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSync}
-            disabled={syncing}
-          >
-            {syncing ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 mr-2" />
-            )}
-            Sincronizar
-          </Button>
-        </div>
+        </PageHeader>
+        <PeriodPicker value={period} onChange={setPeriod} />
+        <FormError>{error}</FormError>
       </div>
 
-      {/* Sync Error */}
-      {syncError && (
-        <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-3">
-          <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-          <div className="flex-1 min-w-0">
-            <p className="font-medium text-red-700 dark:text-red-400">Error al sincronizar</p>
-            <p className="text-sm text-red-600 dark:text-red-400/80 mt-1 break-words">{syncError}</p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setSyncError(null)}
-            className="shrink-0 text-red-600 dark:text-red-400 hover:text-red-700 hover:bg-red-500/10"
-          >
-            ✕
-          </Button>
+      {!result && <PageLoading />}
+      {result && !costs && <p className="text-muted-foreground">No se pudieron cargar los costos. Recarga la página.</p>}
+      {costs && !costs.configured && (
+        <div className="max-w-2xl space-y-3">
+          <h2 className="font-display text-[22px]">Falta conectar la facturación</h2>
+          <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
+            <li>En BigQuery, crea un dataset llamado <code className="text-foreground">billing_export</code>.</li>
+            <li>En la consola de Google, entra a Facturación y luego a Exportación de facturación.</li>
+            <li>Activa la exportación del costo de uso estándar hacia ese dataset.</li>
+            <li>Define GCP_BILLING_ACCOUNT_ID, GCP_BILLING_DATASET y GCP_BILLING_PROJECT en Coolify.</li>
+            <li>Los primeros datos demoran entre 24 y 48 horas.</li>
+          </ol>
         </div>
       )}
+      {costs && (costs.configured || costs.until) && (
+        <div aria-busy={updating} className={cn("space-y-12 transition-opacity", updating && "opacity-50")}>
+          <div className="space-y-4">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3">
+              <Figure label="En el período" value={money(costs.total)} />
+              <Figure label="Este mes" value={money(costs.thisMonth)} />
+              <Figure label="Mes anterior" value={money(costs.lastMonth)} />
+            </dl>
+            <p className="text-sm text-muted-foreground">{status}. Google demora cerca de un día en informar.</p>
+          </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Hoy
-            </CardTitle>
-            <DollarSign className="h-4 w-4 text-green-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-400">
-              {formatCost(summary?.today || 0)}
+          <TimeChart
+            title="Costo en el período"
+            days={costs.days.map((d) => ({ date: d.date, value: d.cost }))}
+            range={costs.range}
+            format={money}
+            empty="No hay costos cargados en este período."
+          />
+
+          <section>
+            <div className="mb-3">
+              <FilterTabs label="Agrupar por" value={group} onChange={setGroup} options={[{ id: "services", label: "Servicios" }, { id: "products", label: "Productos" }]} />
             </div>
-            <p className="text-xs text-muted-foreground">USD</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Ayer
-            </CardTitle>
-            <Calendar className="h-4 w-4 text-blue-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {formatCost(summary?.yesterday || 0)}
-            </div>
-            <p className="text-xs text-muted-foreground">USD</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Este Mes
-            </CardTitle>
-            <TrendingUp className="h-4 w-4 text-purple-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-purple-400">
-              {formatCost(summary?.thisMonth || 0)}
-            </div>
-            <p className="text-xs text-muted-foreground">USD acumulado</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Mes Anterior
-            </CardTitle>
-            <Calendar className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {formatCost(summary?.lastMonth || 0)}
-            </div>
-            <p className="text-xs text-muted-foreground">USD total</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Daily Costs Chart */}
-        <Card className="bg-card border-border/50">
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-green-400" />
-              Costos Diarios
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {dailyTotals.length > 0 ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={dailyTotals}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#333" />
-                  <XAxis
-                    dataKey="date"
-                    tickFormatter={formatDate}
-                    stroke="#666"
-                    fontSize={12}
-                  />
-                  <YAxis
-                    stroke="#666"
-                    fontSize={12}
-                    tickFormatter={(v) => `$${v}`}
-                  />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#1a1a22", border: "1px solid #333", borderRadius: "8px", color: "#fff" }}
-                    labelStyle={{ color: "#fff" }}
-                    itemStyle={{ color: "#fff" }}
-                    labelFormatter={formatDate}
-                    formatter={(value) => [formatCost(Number(value) || 0), "Costo"]}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="total_cost"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                    dot={{ fill: "#10b981", r: 3 }}
-                    activeDot={{ r: 5 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground">
-                No hay datos disponibles
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Service Distribution Pie */}
-        <Card className="bg-card border-border/50">
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Cloud className="h-4 w-4 text-blue-400" />
-              Distribución por Servicio
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {summary?.byService && summary.byService.length > 0 ? (
-              <div className="flex items-center gap-4">
-                <ResponsiveContainer width="50%" height={250}>
-                  <PieChart>
-                    <Pie
-                      data={summary.byService as Array<{ service_id: string; service_description: string; total_cost: number; [key: string]: unknown }>}
-                      dataKey="total_cost"
-                      nameKey="service_description"
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={80}
-                      label={({ percent }) => `${((percent || 0) * 100).toFixed(0)}%`}
-                    >
-                      {summary.byService.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{ backgroundColor: "#1a1a22", border: "1px solid #333", borderRadius: "8px", color: "#fff" }}
-                      labelStyle={{ color: "#fff" }}
-                      itemStyle={{ color: "#fff" }}
-                      formatter={(value) => [formatCost(Number(value) || 0), "Costo"]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="flex-1 space-y-2">
-                  {summary.byService.slice(0, 6).map((service, index) => (
-                    <div key={service.service_id} className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: COLORS[index % COLORS.length] }}
-                        />
-                        <span className="text-sm truncate max-w-[120px]">
-                          {getServiceName(service.service_description)}
-                        </span>
-                      </div>
-                      <span className="text-sm font-medium">
-                        {formatCost(service.total_cost)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="h-[250px] flex items-center justify-center text-muted-foreground">
-                No hay datos disponibles
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Service Table */}
-      <Card className="bg-card border-border/50">
-        <CardHeader>
-          <CardTitle className="text-base">Desglose por Servicio (Este Mes)</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {summary?.byService && summary.byService.length > 0 ? (
             <Table>
               <TableHeader>
-                <TableRow className="border-border/50 bg-muted/30">
-                  <TableHead>Servicio</TableHead>
-                  <TableHead className="text-right">Costo Neto</TableHead>
-                  <TableHead className="text-right">% del Total</TableHead>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>{group === "services" ? "Servicio" : "Producto"}</TableHead>
+                  <TableHead className="text-right">Costo</TableHead>
+                  <TableHead className="text-right">Del total</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {summary.byService.map((service) => {
-                  const percentage = summary.thisMonth > 0
-                    ? (service.total_cost / summary.thisMonth) * 100
-                    : 0;
-                  return (
-                    <TableRow key={service.service_id} className="border-border/30">
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">
-                            {getServiceName(service.service_description)}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {service.service_id}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <span className={service.total_cost > 0 ? "text-green-400" : ""}>
-                          {formatCost(service.total_cost)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right text-muted-foreground">
-                        {percentage.toFixed(1)}%
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                {rows.length === 0 && <EmptyRow colSpan={3}>No hay costos cargados en este período.</EmptyRow>}
+                {rows.map((r) => (
+                  <TableRow key={`${r.service}-${r.name}`} className="hover:bg-transparent">
+                    <TableCell className="w-full max-w-0">
+                      <div className="truncate font-semibold" title={r.name}>{r.name}</div>
+                      {r.service && <div className="text-[13px] text-muted-foreground">{r.service}</div>}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{money(r.cost)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {costs.total > 0 ? `${((r.cost / costs.total) * 100).toLocaleString("es-CL", { maximumFractionDigits: 1 })}%` : ""}
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
-          ) : (
-            <div className="flex items-center justify-center h-32 text-muted-foreground">
-              No hay datos disponibles. Ejecuta una sincronización.
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            {group === "products" && rows.length === 30 && <p className="mt-3 text-sm text-muted-foreground">Los 30 productos de mayor costo.</p>}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
