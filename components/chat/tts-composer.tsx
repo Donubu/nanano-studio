@@ -542,7 +542,7 @@ export function TTSComposer({
               />
             ) : (
               /* Standard Textarea (Gemini or Chirp SSML mode) */
-              <Textarea
+              <Textarea data-draft
                 ref={textareaRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -629,7 +629,7 @@ export function TTSComposer({
           <span>Instrucciones de estilo (opcional)</span>
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-3">
-          <Textarea
+          <Textarea data-draft
             value={stylePrompt}
             onChange={(e) => onSettingsChange({ stylePrompt: e.target.value })}
             placeholder="Ej: Habla con un tono cálido y amigable, como si estuvieras contando una historia a un niño..."

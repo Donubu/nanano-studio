@@ -15,7 +15,7 @@ import { getVideoCapabilities } from "@/components/canvas/lib/video-capabilities
 import { AUDIO_VOICES } from "@/types/audio";
 import { MUSIC_DURATION, MUSIC_SCALES } from "@/types/music";
 import {
-  TYPE_LABELS, conversationUrl, findProject, getConversation, listConversations, projectName, projectUrl, visibleProjects,
+  TYPE_LABELS, conversationUrl, resultUrl, findProject, getConversation, listConversations, projectName, projectUrl, visibleProjects,
   type ConversationRef, type ConversationType,
 } from "./access";
 import { AppClient, AppError } from "./app-client";
@@ -35,6 +35,7 @@ import {
 } from "./usage";
 import { IMAGE_MODELS, VIDEO_MODEL_NAMES, creditsUsd, enhance, planEnhance } from "./topaz";
 import { currentView, openConversations } from "./view-state";
+import { openOnScreen } from "./screen";
 
 const INSTRUCTIONS = `Puerto Studio es la plataforma del equipo creativo para generar texto, imágenes, video, voz y música con IA. Todo vive en conversaciones dentro de proyectos (cliente › proyecto).
 
@@ -43,6 +44,8 @@ Tipos de conversación: texto (chat con historial), imagen, video, audio (voz), 
 Usa SIEMPRE estas herramientas para crear, ajustar o revisar algo de Puerto Studio. No abras la app en el navegador ni hagas clics en ella (Claude in Chrome, control del computador): es mucho más lento y propenso a errores, y los cambios que haces por acá aparecen solos en la pantalla del usuario. El navegador queda solo para lo que ninguna herramienta cubre, o si el usuario lo pide; en ese caso dile antes qué falta.
 
 Cómo trabajar:
+- "abre", "abramos", "muéstrame", "quiero ver" un proyecto, una conversación o un resultado → abrir_en_pantalla: lo abre en la ventana de Puerto Studio que el usuario ya tiene, y un resultado en el visor grande. Nunca lo abras con el navegador. Si creas una conversación para trabajar en ella, ábrela también así. No cambies su pantalla si solo consultó o buscó algo.
+- Para mostrar un resultado da su "ver" (lo abre en el visor de la app). "url" es el archivo directo: sirve de referencia para las herramientas y se entrega solo si el usuario pide el archivo o descargarlo.
 - "esto", "esta conversación", "este canvas", "el nodo que tengo seleccionado" o cualquier pedido sin decir dónde → que_estoy_viendo. No mires la pantalla para averiguarlo. Si el usuario pega un enlace de Puerto Studio, úsalo tal cual como proyecto o conversacion_id.
 - Ajustar algo ya generado ("hazla más oscura", "cambia el fondo", "otra versión") → en estudio, imagen o video: generar_imagenes con referencias = [id del resultado] y un prompt que diga qué cambia y qué se mantiene. Un video, una voz o una música: la misma herramienta con basado_en = id del resultado. En un canvas: editar_canvas (update_node) sobre el nodo que ya existe y ejecutar_canvas en modo nodos con ese nodo; no crees nodos nuevos para un ajuste.
 - Lo que no indiques se conserva de la original (modelo, proporción, resolución, duración, voz…). Indica un ajuste solo si el usuario lo pide o si lo nuevo es otra pieza que claramente va en otro formato (ej. un afiche vertical a partir de una foto horizontal). Con varias referencias manda la primera generada en Puerto Studio: pon primero la que se ajusta.
@@ -116,6 +119,12 @@ function describeConversation(c: ConversationRef, open: ReadonlySet<number>) {
   return { id: c.id, titulo: c.title, tipo: TYPE_LABELS[c.generation_type] ?? c.generation_type, proyecto: c.project_title ? projectName({ title: c.project_title, client_name: c.client_name }) : null, ...linkOf(c, open) };
 }
 
+/** El archivo, para las herramientas, y el enlace para verlo en la app (el visor es de imágenes y videos). */
+function viewOf(c: Parameters<typeof resultUrl>[0], id: number | undefined, url: string | undefined | null) {
+  if (!url) return {};
+  return id && !/\.(mp3|wav|ogg|m4a|flac|aac)(\?|$)/i.test(url) ? { ver: resultUrl(c, id), url } : { url };
+}
+
 const STATUS = { pending: "en espera", running: "generando", completed: "listo", error: "error" } as const;
 
 function describeJob(job: Job, conversation: ConversationRef, open: ReadonlySet<number>, notes: string[] = []) {
@@ -129,7 +138,7 @@ function describeJob(job: Job, conversation: ConversationRef, open: ReadonlySet<
       ajustes: it.settings,
       nodo: it.node_id,
       resultado_id: it.message_id,
-      url: it.url,
+      ...viewOf(conversation, it.message_id, it.url),
       texto: it.text,
       error: it.error && readableError(it.error),
     })),
@@ -217,7 +226,38 @@ export function createMcpServer(user: McpUser): McpServer {
           AND COALESCE(video_url, image_url, audio_url, music_url) IS NOT NULL ORDER BY id DESC LIMIT 6`,
       [c.id],
     );
-    return ok({ ...base, pantalla: "conversación", conversacion: conversation, ultimos_resultados: rows.map((r) => ({ id: r.id, tipo: r.content_type, url: r.url })) });
+    return ok({ ...base, pantalla: "conversación", conversacion: conversation, ultimos_resultados: rows.map((r) => ({ id: r.id, tipo: r.content_type, ...viewOf(c, r.id, r.url) })) });
+  }));
+
+  server.registerTool("abrir_en_pantalla", {
+    title: "Abrir en pantalla",
+    description: "Abre un proyecto, una conversación o un resultado (en el visor grande) en la ventana de Puerto Studio que el usuario ya tiene abierta, sin pestañas nuevas ni navegador. Úsala cuando diga \"abre\", \"abramos\", \"muéstrame\" o \"quiero ver\". Indica solo uno de los tres. Si no tiene la app abierta, devuelve el enlace.",
+    inputSchema: {
+      proyecto: projectArg.optional(),
+      conversacion_id: conversationArg.optional(),
+      resultado_id: z.number().int().positive().optional().describe("Id de una imagen, un video, una voz o una música"),
+    },
+    annotations: READ,
+  }, guard(async ({ proyecto, conversacion_id, resultado_id }) => {
+    if ([proyecto, conversacion_id, resultado_id].filter((v) => v !== undefined).length !== 1) throw new AppError("Indica solo uno: proyecto, conversacion_id o resultado_id.");
+    const result = resultado_id === undefined ? null : (await loadResults(user, [resultado_id]))[0];
+    const c = result ? await getConversation(user, result.conversation_id) : conversacion_id !== undefined ? await getConversation(user, conversacion_id) : null;
+    const p = c ? null : await findProject(user, proyecto!);
+    // El visor muestra imágenes y videos; una voz o una música se escucha en su conversación.
+    const big = result && (result.image_url || result.video_url) ? result.id : null;
+    const target = c ? describeConversation(c, new Set()) : { id: p!.id, proyecto: projectName(p!) };
+    const enlace = big ? resultUrl(c!, big) : c ? conversationUrl(c) : projectUrl(p!);
+    const what = { ...target, ...(result ? { resultado_id: result.id } : {}) };
+    const view = await currentView(user.id);
+    if (!view) return ok({ abierto: false, ...what, enlace, detalle: "El usuario no tiene Puerto Studio abierto: dale el enlace." });
+    const outcome = await openOnScreen(user.id, view.tab, { project_id: c ? requireProject(c) : p!.id, conversation_id: c?.id ?? null, message_id: big });
+    if (!outcome) return ok({ abierto: false, ...what, enlace, detalle: "La ventana de Puerto Studio no respondió: dale el enlace." });
+    return ok({
+      abierto: outcome === "opened", ...what, enlace: undefined,
+      detalle: outcome === "opened"
+        ? "Ya está en su ventana de Puerto Studio. No agregues enlace."
+        : "El usuario está en medio de algo en Puerto Studio (un texto sin enviar o una generación), así que no se le cambió la pantalla: ahí le apareció un aviso con el botón \"Abrir\". Díselo.",
+    });
   }));
 
   server.registerTool("listar_proyectos", {
@@ -353,7 +393,7 @@ export function createMcpServer(user: McpUser): McpServer {
         modelo: m.model ?? undefined,
         ajustes: (m.video_url ? [m.video_aspect_ratio, m.video_duration && `${m.video_duration}s`] : [m.image_aspect_ratio, m.image_size]).filter(Boolean).join(" · ") || undefined,
         texto: m.content ? shorten(m.content, 4000) : undefined,
-        url: m.video_url ?? m.image_url ?? m.audio_url ?? m.music_url ?? undefined,
+        ...(m.role === "user" ? { url: m.image_url ?? undefined } : viewOf(c, m.id, m.video_url ?? m.image_url ?? m.audio_url ?? m.music_url)),
         fecha: m.created_at,
       })),
     });
@@ -640,7 +680,7 @@ export function createMcpServer(user: McpUser): McpServer {
       favorites: a.favoritos, tag: a.etiqueta, collection: a.coleccion, before: a.antes_de, limit: a.limite,
     });
     return ok({
-      resultados: results.map(describeResult),
+      resultados: results.map((r) => ({ ...describeResult(r), ...viewOf({ ...r, id: r.conversation_id }, r.id, r.video_url || r.image_url || r.audio_url || r.music_url) })),
       ...(more && results.length ? { hay_mas: `Para seguir, repite con antes_de = ${results[results.length - 1].id}` } : {}),
       ...(results.length === 0 ? { sugerencia: "Nada calza. Prueba con menos palabras, un sinónimo o sin alguno de los filtros." } : {}),
     });

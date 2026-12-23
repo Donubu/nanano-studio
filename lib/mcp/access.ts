@@ -125,6 +125,11 @@ export function projectUrl(p: { title: string; client_name: string | null }): st
   return `${publicBaseUrl()}/${generateSlug(p.client_name)}/${generateSlug(p.title)}`;
 }
 
+/** Abre la conversación con ese resultado en grande. */
+export function resultUrl(c: Parameters<typeof conversationUrl>[0], messageId: number): string {
+  return c.project_title && c.client_name ? `${conversationUrl(c)}?ver=${messageId}` : publicBaseUrl();
+}
+
 export function conversationUrl(c: { id: number; project_title: string | null; client_name: string | null }): string {
   if (!c.project_title || !c.client_name) return publicBaseUrl();
   return `${projectUrl({ title: c.project_title, client_name: c.client_name })}/conversation/${c.id}`;

@@ -144,6 +144,11 @@ export function resolveModel(enabled: ModelOption[], query: string | number | un
 
   const partial = searchByName(enabled, name, namesOf);
   if (partial.length === 1) return { model: partial[0] };
+  // "omni" es Gemini Omni, aunque Kling también lleve la palabra en el nombre.
+  const family = partial.length > 1 ? partial.filter((m) => m.api_backend === q) : [];
+  if (family.length === 1) {
+    return { model: family[0], note: `Se usó ${family[0].display_name}. También existe ${listNames(partial.filter((m) => m !== family[0]))}.` };
+  }
   if (partial.length > 1) return { error: `"${raw}" puede ser más de un modelo: ${listNames(partial)}. Indica cuál.` };
   return { error: `No encontré el modelo "${raw}". ${available}` };
 }

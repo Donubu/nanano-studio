@@ -205,7 +205,7 @@ export function Composer({ projects, project, onProjectChange, onCreate, busy, i
       </div>
 
       <label htmlFor={promptId} className="sr-only">Descripción</label>
-      <textarea
+      <textarea data-draft
         id={promptId}
         rows={3}
         value={prompt}

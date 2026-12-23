@@ -747,7 +747,7 @@ export function GenerationModal({
 
         {/* Right Sidebar - Thumbnail Carousel */}
         {generations.length > 1 && (
-          <div className="w-32 border-l border-border/50 bg-card/50 flex flex-col">
+          <div className="w-32 border-l border-border/50 bg-card/50 flex flex-col max-md:hidden">
             {/* Up arrow */}
             <button
               onClick={goToPrev}

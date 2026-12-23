@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import type { ScreenOutcome, ScreenRequest } from "@/lib/mcp/screen";
 
 // Avisa al servidor qué proyecto, conversación y nodos tiene abiertos esta
 // pestaña, para que Claude (MCP) entienda "este canvas" o "este nodo". Si el
@@ -14,12 +15,15 @@ let tab = "";
 let mounted = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function send(extra: { used?: boolean; closed?: boolean }) {
-  tab ||= Math.random().toString(36).slice(2, 12).padEnd(10, "0");
+function tabId(): string {
+  return (tab ||= Math.random().toString(36).slice(2, 12).padEnd(10, "0"));
+}
+
+function send(extra: { used?: boolean; closed?: boolean; screen?: { id: string; outcome: ScreenOutcome } }) {
   void fetch("/api/me/view", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tab, ...view, ...extra }),
+    body: JSON.stringify({ tab: tabId(), ...view, ...extra }),
     keepalive: true,
   }).catch(() => {});
 }
@@ -61,6 +65,55 @@ export function useViewPresence(projectId: number | null, conversationId: number
       close();
     };
   }, []);
+}
+
+/** Claude pide abrir algo en esta pestaña; `handle` lo abre o avisa, y dice cuál de las dos. */
+export function useScreenRequests(handle: (request: ScreenRequest) => ScreenOutcome) {
+  const latest = useRef(handle);
+  useEffect(() => {
+    latest.current = handle;
+  });
+  useEffect(() => {
+    let source: EventSource | null = null;
+    const open = () => {
+      if (source) return;
+      source = new EventSource(`/api/me/view/events?tab=${tabId()}`);
+      source.onmessage = (e) => {
+        const request = JSON.parse(e.data) as ScreenRequest;
+        send({ screen: { id: request.id, outcome: latest.current(request) } });
+      };
+    };
+    const close = () => {
+      source?.close();
+      source = null;
+    };
+    open();
+    window.addEventListener("pageshow", open);
+    window.addEventListener("pagehide", close);
+    return () => {
+      window.removeEventListener("pageshow", open);
+      window.removeEventListener("pagehide", close);
+      close();
+    };
+  }, []);
+}
+
+/** Trabajo que se cortaría al salir de esta pantalla (una ejecución de canvas). */
+const running = new Set<string>();
+export function useBusyScreen(key: string, busy: boolean) {
+  useEffect(() => {
+    if (!busy) return;
+    running.add(key);
+    return () => {
+      running.delete(key);
+    };
+  }, [key, busy]);
+}
+
+/** Hay algo que se perdería al cambiar de pantalla: texto sin enviar, un diálogo abierto o una ejecución. */
+export function screenIsBusy(): boolean {
+  if (running.size > 0 || document.querySelector('[role="dialog"][data-state="open"]')) return true;
+  return [...document.querySelectorAll<HTMLTextAreaElement>("textarea[data-draft]")].some((t) => t.value.trim() !== "");
 }
 
 /** Nodos seleccionados en el canvas abierto; `key` son los ids unidos por coma. */

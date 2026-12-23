@@ -272,7 +272,7 @@ export function DialogueEditor({
                 </Select>
 
                 {/* Text Input */}
-                <Textarea
+                <Textarea data-draft
                   ref={(el) => {
                     if (el) lineRefs.current.set(line.id, el);
                     else lineRefs.current.delete(line.id);

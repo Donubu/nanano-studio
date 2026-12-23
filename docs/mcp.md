@@ -55,6 +55,12 @@ Donde se pide un proyecto o una conversación también se acepta su enlace de la
 
 El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) qué proyecto, conversación y nodos tiene abiertos cada pestaña: al cambiar, al volver a la ventana y cada minuto. Se guardan solo ids en Redis (`lib/mcp/view-state.ts`), vencen a los 5 minutos sin señal y se borran al cerrar la pestaña. Manda la pestaña que se usó último. Cada usuario solo lee lo suyo y el acceso se verifica al leer.
 
+### Abrir en su ventana
+
+`abrir_en_pantalla` abre un proyecto, una conversación o un resultado en la pestaña que el usuario usó último (`lib/mcp/screen.ts`). El MCP publica en Redis (`mcp:screen`), la pestaña lo recibe por SSE (`GET /api/me/view/events`) y contesta por `POST /api/me/view`; sin respuesta en 4 s, Claude entrega el enlace. Si hay un texto sin enviar (`textarea[data-draft]`), un diálogo abierto, un envío en curso o un canvas ejecutándose (`useBusyScreen`), no cambia la pantalla: muestra un aviso con "Abrir". Un cuadro de texto nuevo que se pueda perder lleva `data-draft`.
+
+Un resultado se abre en el visor (`components/studio/result-viewer.tsx`), también con `/cliente/proyecto/conversation/ID?ver=RESULTADO`. Las respuestas traen ese enlace en `ver`; `url` es el archivo. Voces y músicas se abren en su conversación. El destino de un enlace en el chat (pestaña nueva) lo decide Claude, no el MCP.
+
 ### Dirección visual
 
 `generar_imagenes` y `generar_videos` aceptan `direccion_visual`: ids de `lib/look.ts` (cámara, luz, estilo, efectos) que se suman al prompt igual que en la app.

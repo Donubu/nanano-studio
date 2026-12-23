@@ -91,7 +91,9 @@ import {HomeView} from "@/components/studio/home-view";
 import {ClientView} from "@/components/studio/client-view";
 import {ProjectView} from "@/components/studio/project-view";
 import type {CreateRequest, HomeScreen, RecentWork, StudioProject} from "@/components/studio/types";
-import { useViewPresence } from "@/components/studio/view-presence";
+import { screenIsBusy, useScreenRequests, useViewPresence } from "@/components/studio/view-presence";
+import { ResultViewer, type ResultTarget } from "@/components/studio/result-viewer";
+import type { ScreenRequest } from "@/lib/mcp/screen";
 
 // Helper function to get the icon for a conversation based on its generation type
 function getConversationIcon(generationType: string | undefined, className: string) {
@@ -1707,6 +1709,7 @@ export function ChatInterface() {
             const json = await res.json();
             delete json.messages;
             conv = json as Conversation;
+            if (json.generation_type === "audio" && json.audio_tts_engine === "chirp") conv.generation_type = "audio_hd";
         }
         setCanvasFocus(focusNodeId ? { conversationId, nodeId: focusNodeId } : null);
         openConversationInTab(conv);
@@ -3508,6 +3511,62 @@ export function ChatInterface() {
         openProject(project);
         setPendingWork({projectId: work.project_id, conversationId: work.id});
     };
+    // Claude pide abrir algo en esta ventana (abrir_en_pantalla). Si la persona
+    // está en medio de algo, no se le cambia la pantalla: ve un aviso con "Abrir".
+    const [viewer, setViewer] = useState<(ResultTarget & {projectId: number}) | null>(null);
+    const closeViewer = useCallback(() => setViewer(null), []);
+    const [screenRequest, setScreenRequest] = useState<ScreenRequest | null>(null);
+    const openRequested = (request: ScreenRequest) => {
+        const {project_id: projectId, conversation_id: conversationId, message_id: messageId} = request;
+        setScreenRequest(null);
+        setViewer(conversationId && messageId ? {conversationId, messageId, projectId} : null);
+        if (conversationId && conversationId === (activeTabId ? tabConversations[activeTabId]?.id : null)) return;
+        if (projectId === selectedProjectId) {
+            if (conversationId) {
+                void openCanvasById(conversationId);
+                fetchConversations();
+            } else showProjectPage();
+            return;
+        }
+        const project = allProjects.find((p) => p.id === projectId);
+        if (!project) {
+            // Proyecto recién creado: todavía no está en la lista de esta ventana.
+            void fetch(`/api/projects/${projectId}`).then((r) => (r.ok ? r.json() : null)).then((p) => {
+                if (!p) return;
+                fetchAllProjects();
+                openProject(p);
+                if (conversationId) setPendingWork({projectId, conversationId});
+            }).catch(() => {});
+            return;
+        }
+        openProject(project);
+        if (conversationId) setPendingWork({projectId, conversationId});
+    };
+    useScreenRequests((request) => {
+        const already = request.conversation_id !== null && request.conversation_id === (activeTabId ? tabConversations[activeTabId]?.id : null);
+        if (!already && (screenIsBusy() || Object.values(sendingTabs).some(Boolean))) {
+            setScreenRequest(request);
+            return "asked";
+        }
+        openRequested(request);
+        window.focus();
+        return "opened";
+    });
+    // Enlace a un resultado: …/conversation/12?ver=345. La navegación limpia la
+    // dirección al montar, después de este efecto.
+    const linkedResult = useRef<ResultTarget | null>(null);
+    useEffect(() => {
+        const messageId = Number(new URLSearchParams(window.location.search).get("ver"));
+        const conversationId = Number(/\/conversation\/(\d+)/.exec(window.location.pathname)?.[1]);
+        if (messageId > 0 && conversationId > 0) linkedResult.current = {conversationId, messageId};
+    }, []);
+    useEffect(() => {
+        const linked = linkedResult.current;
+        if (!linked || !activeTabId || tabConversations[activeTabId]?.id !== linked.conversationId || !selectedProjectId) return;
+        setViewer({...linked, projectId: selectedProjectId});
+        linkedResult.current = null;
+    }, [activeTabId, tabConversations, selectedProjectId]);
+
     const startCreate = (request: CreateRequest) => {
         launchTries.current = 0;
         openProject(request.project);
@@ -5452,6 +5511,22 @@ export function ChatInterface() {
                     }}
                     onClose={() => setShowTopazVideoStudio(false)}
                 />
+            )}
+
+            {viewer && (
+                <ResultViewer
+                    target={viewer}
+                    projectId={viewer.projectId}
+                    currentUserId={Number(session?.user?.id) || 0}
+                    onClose={closeViewer}
+                />
+            )}
+            {screenRequest && (
+                <div role="status" className="fixed top-28 left-1/2 z-50 flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-card py-2 pl-4 pr-2 text-sm shadow-lg">
+                    <span>Claude quiere mostrarte {screenRequest.message_id ? "un resultado" : screenRequest.conversation_id ? "una conversación" : "un proyecto"}</span>
+                    <Button size="sm" className="bg-brand text-black hover:bg-brand/90" onClick={() => openRequested(screenRequest)}>Abrir</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setScreenRequest(null)}>Ahora no</Button>
+                </div>
             )}
 
             {/* Changelog Modal */}

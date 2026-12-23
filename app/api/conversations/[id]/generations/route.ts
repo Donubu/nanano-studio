@@ -64,6 +64,8 @@ export async function GET(
 
     const { searchParams } = new URL(request.url);
     const typeFilter = searchParams.get("type"); // "images" | "videos" | "texts"
+    // El visor recorre también lo guardado en colecciones; la galería de Estudio las muestra aparte.
+    const withCollections = searchParams.get("collections") === "true";
     const favoritesOnly = searchParams.get("favorites") === "true";
 
     // Verify conversation exists
@@ -153,7 +155,7 @@ export async function GET(
       LEFT JOIN users u ON COALESCE(m.user_id, c.user_id) = u.id
       LEFT JOIN models mo ON m.model_id = mo.id
       WHERE m.conversation_id = ? AND m.role = 'model'
-        AND NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.message_id = m.id)
+        ${withCollections ? "" : "AND NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.message_id = m.id)"}
         AND ${whereClause}
       ORDER BY m.created_at DESC`,
       [conversationId]

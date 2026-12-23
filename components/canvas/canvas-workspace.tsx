@@ -89,7 +89,7 @@ import type { CharacterMaterializeResult, ScriptMaterializeOptions } from "./can
 import { CursorOverlay } from "./collaboration/cursor-overlay";
 import { PresenceBar } from "./collaboration/presence-bar";
 import { ConnectorGhost } from "./collaboration/connector-ghost";
-import { useSelectedNodesPresence } from "@/components/studio/view-presence";
+import { useBusyScreen, useSelectedNodesPresence } from "@/components/studio/view-presence";
 
 // "Pídele a la IA" está oculta: el canvas se edita desde Claude (MCP). El
 // asistente y su ruta siguen; con true vuelve a aparecer.
@@ -1218,6 +1218,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
     generationConfig,
     syncLinkedNodes,
   });
+  useBusyScreen("canvas", isExecuting);
 
   const runnable = useMemo(() => {
     const ai = nodes.filter((n) => AI_NODE_TYPES.has(n.type!));

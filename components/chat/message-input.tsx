@@ -763,7 +763,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
 
           {/* Textarea with @ mention popup */}
           <div className="flex-1 relative max-md:order-first max-md:basis-full">
-            <textarea
+            <textarea data-draft
               ref={textareaRef}
               value={message}
               onChange={handleMessageChange}

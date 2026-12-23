@@ -24,9 +24,9 @@ export interface StoredView extends ViewState {
 const keyOf = (userId: number) => `mcp:view:${userId}`;
 
 /** La pestaña vigente: entre las que siguen abiertas, la que se usó último. */
-export function latestView(tabs: Record<string, string>, now: number): StoredView | null {
-  let best: StoredView | null = null;
-  for (const raw of Object.values(tabs)) {
+export function latestView(tabs: Record<string, string>, now: number): (StoredView & { tab: string }) | null {
+  let best: (StoredView & { tab: string }) | null = null;
+  for (const [tab, raw] of Object.entries(tabs)) {
     let v: StoredView;
     try {
       v = JSON.parse(raw) as StoredView;
@@ -34,7 +34,7 @@ export function latestView(tabs: Record<string, string>, now: number): StoredVie
       continue;
     }
     if (now - v.seen_at > VIEW_TTL_S * 1000) continue;
-    if (!best || v.active_at > best.active_at) best = v;
+    if (!best || v.active_at > best.active_at) best = { ...v, tab };
   }
   return best;
 }
@@ -67,6 +67,6 @@ export async function openConversations(userId: number): Promise<Set<number>> {
   return openConversationIds(await getRedisConnection().hgetall(keyOf(userId)), Date.now());
 }
 
-export async function currentView(userId: number): Promise<StoredView | null> {
+export async function currentView(userId: number): Promise<(StoredView & { tab: string }) | null> {
   return latestView(await getRedisConnection().hgetall(keyOf(userId)), Date.now());
 }

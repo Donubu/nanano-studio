@@ -15,6 +15,14 @@ const catalog: CatalogModel[] = [
 ];
 
 describe("resolveModel", () => {
+  it("\"omni\" es Gemini Omni aunque Kling lleve la palabra, y lo avisa", () => {
+    const omni = { ...model(245, "Gemini Omni 1.2 Flash", "gemini-omni-1.2-flash"), api_backend: "omni" };
+    const kling = { ...model(235, "Kling v3 Omni Video", "kling-v3-omni"), api_backend: "kling" };
+    const r = resolveModel([kling, omni], "omni", []);
+    expect(r).toMatchObject({ model: omni });
+    expect("note" in r && r.note).toContain("Kling v3 Omni Video");
+    expect(resolveModel([kling, omni], "kling omni", [])).toEqual({ model: kling });
+  });
   const enabled = [nb, nb3, pro];
   it("usa el predeterminado si no se pide uno", () => {
     expect(resolveModel(enabled, undefined, catalog)).toEqual({ model: pro });

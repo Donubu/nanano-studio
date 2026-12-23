@@ -441,7 +441,7 @@ export function ChirpSegmentEditor({
 
                 {/* Segment Text */}
                 <div className="p-2">
-                  <Textarea
+                  <Textarea data-draft
                     ref={(el) => setTextareaRef(seg.id, el)}
                     value={seg.text}
                     onChange={(e) => updateSegment(seg.id, { text: e.target.value })}
