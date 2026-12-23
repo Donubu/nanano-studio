@@ -189,12 +189,13 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - `POST /api/mcp` (Streamable HTTP sin sesión, en el contenedor `web`), con OAuth propio sobre el login de Google (`lib/mcp/oauth.ts`, `/api/oauth/*`, `/.well-known/oauth-*`, página `/oauth/authorize`). Los usuarios lo conectan desde `/conectar` ("Conectar con Claude" en el menú de la cuenta). Detalle en `docs/mcp.md`.
 - Herramientas en `lib/mcp/server.ts`; cubren todos los tipos de conversación. Generan llamando a las rutas de siempre por loopback (`app-client.ts`), como el usuario; los permisos por proyecto se verifican en `access.ts` porque varias rutas no lo hacen.
 - Buscar, favoritos/etiquetas/colecciones y Topaz: `lib/mcp/library.ts` y `lib/mcp/topaz.ts` (Topaz estima primero y gasta solo con `confirmar`).
+- Proyectos y clientes NO se borran por MCP, ni siendo administrador (`isForbiddenRequest` en `app-client.ts`). Solo se archivan conversaciones (`archivar_conversacion`): las propias, o cualquiera si es administrador.
 - Uso de la agencia (piezas, tiempos, costos, rankings): `lib/mcp/usage.ts`, solo para administradores y usuarios con `can_view_usage` (migración 150).
 - Cada generación es un trabajo en `mcp_jobs` (migración 142), porque Claude corta una llamada a los 4 minutos. `messages.prompt_message_id` guarda el prompt de cada resultado cuando se generan varios en paralelo.
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
 
 ## Interfaz — menú superior, Inicio y Proyecto
-- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; Administración en curso: base, Resumen, Proyectos, Clientes y Usuarios). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
+- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; Administración en curso: base, Resumen, Proyectos, Clientes, Usuarios y las fichas de proyecto y cliente). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
 - Tokens en `app/globals.css`: fondo casi negro, amarillo `--brand` como único acento. En oscuro `--primary` es el amarillo; en claro es casi negro (el amarillo no se lee sobre blanco), así que la acción principal usa `bg-brand`. Fuente Archivo; títulos con la utilidad `font-display`.
 - Pantallas sin proyecto (`HomeScreen`: inicio, canvas, proyectos) viven en "/" y se guardan en `history.state.homeScreen` para que funcione Atrás.
 - "Generar" en Inicio (`Composer` → `CreateRequest` → efecto `launch` de `chat-interface.tsx`): abre el proyecto, crea la pestaña, deja las opciones en el estado y recién ahí envía con `sendMessage`/`sendVideoMessage`/etc. Una opción nueva del compositor necesita su paso en ese efecto.
@@ -204,6 +205,8 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - `components/dashboard/ui.tsx`: `PageHeader`, `BrandButton` (una acción principal por pantalla), `QuietButton`, `SearchField`, `FilterTabs`, `StatusTag` (punto de color + texto), `SortHead`, `RowMenu` (⋯), `Field`, `SwitchRow`, `FormError`, `dialogClass`. Las pantallas nuevas o rediseñadas usan estas piezas, sin colores por tipo.
 - Secciones agrupadas en `components/dashboard/sidebar.tsx` (`GROUPS`); bajo `lg` son un desplegable (`MobileSections`). El menú de la cuenta es el del estudio (`components/studio/account-menu.tsx`).
 - Resumen (`/dashboard`): últimos 30 días desde `/api/dashboard/analytics` y totales desde `/api/dashboard/stats`.
+- Fichas (`projects/[id]`, `clients/[id]`): además `BackLink`, `Section`, `ListRow`, `Person`, `AddPerson` y `ConfirmDialog` (todo lo que borra o quita pasa por ahí, sin `confirm()`/`alert()`). Formularios compartidos entre lista y ficha: `project-form.tsx` y `client-form.tsx`. Gasto y rankings: `activity.tsx`. Llamadas a la API: `send`/`load` en `send.ts`.
+- `project_users` no da acceso al proyecto (todos entran): solo permite vincular y descargar canvas ajenos. `client_users` solo decide quién cotiza para el cliente en la Calculadora IA.
 - `generation_count` de `GET /api/projects` viene fijo en 0 (no se recorren los mensajes): usar `conversation_count` y `last_message_at`.
 
 ## Dirección visual y "Mejorar prompt"

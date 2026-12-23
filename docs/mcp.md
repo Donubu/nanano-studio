@@ -17,6 +17,7 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 |---|---|
 | `listar_proyectos`, `ver_proyecto` | Proyectos visibles; modelos habilitados y conversaciones recientes |
 | `listar_conversaciones`, `ver_conversacion`, `crear_conversacion` | Todos los tipos: texto, imagen, video, audio, musica, estudio, canvas |
+| `archivar_conversacion` | Archiva una conversación propia (un administrador, cualquiera); se recupera en la app. Proyectos y clientes no se borran por MCP (`isForbiddenRequest` en `app-client.ts`) |
 | `que_estoy_viendo` | Proyecto, conversación, nodos seleccionados y últimos resultados que el usuario tiene abiertos en la app, y las fotos que subió en las últimas 24 horas |
 | `editar_conversacion` | Título e instrucciones |
 | `enviar_mensaje` | Texto (chat con historial, o suelto en Estudio) |

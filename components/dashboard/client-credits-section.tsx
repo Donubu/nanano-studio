@@ -1,17 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Loader2, Image as ImageIcon, Video as VideoIcon, Infinity as InfinityIcon, X, Plus, Trash2 } from "lucide-react";
-import { formatDateLocal } from "@/lib/utils";
+import { cn, formatDateLocal } from "@/lib/utils";
+import { count } from "./activity";
+import { load, send } from "./send";
+import { AddPerson, FormError, ListRow, PageLoading, Person, QuietButton, Section, SwitchRow, fieldClass, type ConfirmRequest } from "./ui";
 
 type GenType = "image" | "video";
 
@@ -57,485 +52,243 @@ interface ExceptionRow {
   user_image: string | null;
 }
 
-interface UserOption {
-  id: number;
-  name: string | null;
-  email: string;
-}
+const TYPES: { id: GenType; label: string }[] = [
+  { id: "image", label: "Imágenes" },
+  { id: "video", label: "Videos" },
+];
+const signed = (n: number) => `${n > 0 ? "+" : ""}${count(n)}`;
+const monthName = (year: number, month: number) => new Date(year, month - 1, 1).toLocaleDateString("es-CL", { month: "long", year: "numeric" });
 
-interface Props {
-  clientId: number;
-}
+export default function ClientCreditsSection({ clientId, onConfirm }: { clientId: number; onConfirm: (request: ConfirmRequest) => void }) {
+  const [data, setData] = useState<{ summary: CreditsSummary; adjustments: AdjustmentRow[]; exceptions: ExceptionRow[] } | null>(null);
+  const [users, setUsers] = useState<{ id: number; name: string | null; email: string; deleted_at: string | null }[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const base = `/api/clients/${clientId}`;
 
-function fmtLimit(value: number | null): string {
-  if (value === null) return "Ilimitado";
-  if (value === 0) return "Bloqueado";
-  return String(value);
-}
-
-export default function ClientCreditsSection({ clientId }: Props) {
-  const [summary, setSummary] = useState<CreditsSummary | null>(null);
-  const [adjustments, setAdjustments] = useState<AdjustmentRow[]>([]);
-  const [exceptions, setExceptions] = useState<ExceptionRow[]>([]);
-  const [allUsers, setAllUsers] = useState<UserOption[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [savingPolicy, setSavingPolicy] = useState(false);
-
-  // Policy editor state
-  const [imageLimitInput, setImageLimitInput] = useState("");
-  const [imageUnlimited, setImageUnlimited] = useState(false);
-  const [videoLimitInput, setVideoLimitInput] = useState("");
-  const [videoUnlimited, setVideoUnlimited] = useState(false);
-
-  // Adjustment form state
-  const [adjType, setAdjType] = useState<GenType>("image");
-  const [adjDelta, setAdjDelta] = useState("");
-  const [adjReason, setAdjReason] = useState("");
-  const [creatingAdj, setCreatingAdj] = useState(false);
-
-  // Exception form state
-  const [excUserId, setExcUserId] = useState("");
-  const [excReason, setExcReason] = useState("");
-  const [creatingExc, setCreatingExc] = useState(false);
-
-  const fetchAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [sRes, aRes, eRes, uRes] = await Promise.all([
-        fetch(`/api/clients/${clientId}/credits`),
-        fetch(`/api/clients/${clientId}/credits/adjustments`),
-        fetch(`/api/clients/${clientId}/exceptions`),
-        fetch(`/api/users`),
-      ]);
-      if (sRes.ok) {
-        const data: CreditsSummary = await sRes.json();
-        setSummary(data);
-        setImageUnlimited(data.policy.monthly_image_limit === null);
-        setImageLimitInput(
-          data.policy.monthly_image_limit === null ? "" : String(data.policy.monthly_image_limit)
-        );
-        setVideoUnlimited(data.policy.monthly_video_limit === null);
-        setVideoLimitInput(
-          data.policy.monthly_video_limit === null ? "" : String(data.policy.monthly_video_limit)
-        );
-      }
-      if (aRes.ok) setAdjustments(await aRes.json());
-      if (eRes.ok) setExceptions(await eRes.json());
-      if (uRes.ok) setAllUsers(await uRes.json());
-    } catch (err) {
-      console.error("Error cargando créditos:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [clientId]);
+  const refresh = useCallback(async () => {
+    const [summary, adjustments, exceptions] = await Promise.all([
+      load<CreditsSummary>(`${base}/credits`),
+      load<AdjustmentRow[]>(`${base}/credits/adjustments`),
+      load<ExceptionRow[]>(`${base}/exceptions`),
+    ]);
+    if (summary && adjustments && exceptions) setData({ summary, adjustments, exceptions });
+    setFailed(!(summary && adjustments && exceptions));
+  }, [base]);
 
   useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    void (async () => {
+      await refresh();
+      setUsers((await load<typeof users>("/api/users")) ?? []);
+    })();
+  }, [refresh]);
 
-  const savePolicy = async () => {
-    setSavingPolicy(true);
-    try {
-      const body = {
-        monthly_image_limit: imageUnlimited ? null : Math.max(0, Number(imageLimitInput) || 0),
-        monthly_video_limit: videoUnlimited ? null : Math.max(0, Number(videoLimitInput) || 0),
-      };
-      const res = await fetch(`/api/clients/${clientId}/credits`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        await fetchAll();
-      }
-    } catch (err) {
-      console.error("Error guardando policy:", err);
-    } finally {
-      setSavingPolicy(false);
-    }
-  };
+  if (!data) return failed ? <p className="text-muted-foreground">No se pudieron cargar las cuotas. Recarga la página.</p> : <PageLoading />;
+  const { summary, adjustments, exceptions } = data;
+  const month = monthName(summary.period.year, summary.period.month);
 
-  const createAdjustment = async () => {
-    const delta = Number(adjDelta);
-    if (!Number.isFinite(delta) || delta === 0) return;
-    if (!summary) return;
-    setCreatingAdj(true);
-    try {
-      const res = await fetch(`/api/clients/${clientId}/credits/adjustments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          period_year: summary.period.year,
-          period_month: summary.period.month,
-          generation_type: adjType,
-          delta,
-          reason: adjReason || null,
-        }),
-      });
-      if (res.ok) {
-        setAdjDelta("");
-        setAdjReason("");
-        await fetchAll();
-      }
-    } catch (err) {
-      console.error("Error creando ajuste:", err);
-    } finally {
-      setCreatingAdj(false);
-    }
-  };
-
-  const deleteAdjustment = async (adjId: number) => {
-    try {
-      const res = await fetch(`/api/clients/${clientId}/credits/adjustments/${adjId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) await fetchAll();
-    } catch (err) {
-      console.error("Error eliminando ajuste:", err);
-    }
-  };
-
-  const createException = async () => {
-    if (!excUserId) return;
-    setCreatingExc(true);
-    try {
-      const res = await fetch(`/api/clients/${clientId}/exceptions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          user_id: Number(excUserId),
-          reason: excReason || null,
-        }),
-      });
-      if (res.ok) {
-        setExcUserId("");
-        setExcReason("");
-        await fetchAll();
-      }
-    } catch (err) {
-      console.error("Error creando exención:", err);
-    } finally {
-      setCreatingExc(false);
-    }
-  };
-
-  const deleteException = async (userId: number) => {
-    try {
-      const res = await fetch(`/api/clients/${clientId}/exceptions/${userId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) await fetchAll();
-    } catch (err) {
-      console.error("Error eliminando exención:", err);
-    }
-  };
-
-  if (loading || !summary) {
-    return (
-      <div className="bg-card rounded-xl border border-border/50 p-6">
-        <h3 className="text-sm font-medium mb-4">Créditos mensuales</h3>
-        <div className="flex items-center justify-center py-6">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
-      </div>
-    );
-  }
-
-  const availableForException = allUsers.filter(
-    (u) => !exceptions.some((e) => e.user_id === u.id)
+  const removeButton = (label: string, request: ConfirmRequest) => (
+    <Button variant="ghost" size="icon" aria-label={label} onClick={() => onConfirm(request)} className="h-10 w-10 cursor-pointer rounded-xl text-muted-foreground">
+      <X aria-hidden />
+    </Button>
   );
+  const removing = (url: string) => async () => {
+    const problem = await send(url, "DELETE");
+    if (!problem) await refresh();
+    return problem;
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Policy + uso del mes */}
-      <div className="bg-card rounded-xl border border-border/50 p-6">
-        <div className="flex items-baseline justify-between mb-4">
-          <h3 className="text-sm font-medium">Créditos mensuales</h3>
-          <span className="text-xs text-muted-foreground">
-            Mes {String(summary.period.month).padStart(2, "0")}/{summary.period.year}
-          </span>
-        </div>
+    <div className="space-y-14">
+      {failed && <FormError>No se pudieron actualizar los datos. Recarga la página.</FormError>}
+      <Section title={`Uso de ${month}`} description="Se cuenta cada imagen o video terminado, sin importar el modelo ni la calidad. Texto, audio y música no se cuentan.">
+        {/* Al guardar, el formulario parte de nuevo con lo que quedó en la base */}
+        <Limits key={JSON.stringify(summary.policy)} summary={summary} url={`${base}/credits`} onSaved={refresh} />
+      </Section>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          {/* Imágenes */}
-          <div className="bg-muted/40 rounded-lg p-4 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <ImageIcon className="h-4 w-4" /> Imágenes
-            </div>
-            <div className="text-xs text-muted-foreground">
-              Usado este mes:{" "}
-              <span className="text-foreground font-medium">
-                {summary.usage.image.used}
-              </span>{" "}
-              /{" "}
-              <span className="text-foreground font-medium">
-                {fmtLimit(summary.usage.image.effective_limit)}
-              </span>
-              {summary.adjustments_total.image !== 0 && (
-                <span className="ml-1">
-                  (base {fmtLimit(summary.policy.monthly_image_limit)} + ajustes{" "}
-                  {summary.adjustments_total.image >= 0 ? "+" : ""}
-                  {summary.adjustments_total.image})
+      <Section title="Ajustes del mes" description="Suman o restan a la cuota de un mes puntual, sin cambiar el límite de siempre.">
+        <ul>
+          {adjustments.map((a) => (
+            <ListRow
+              key={a.id}
+              actions={removeButton("Eliminar ajuste", {
+                title: "¿Eliminar este ajuste?",
+                description: `La cuota de ${monthName(a.period_year, a.period_month)} vuelve a calcularse sin él.`,
+                action: "Eliminar ajuste",
+                run: removing(`${base}/credits/adjustments/${a.id}`),
+              })}
+            >
+              <div>
+                <span className="font-semibold tabular-nums">
+                  {signed(a.delta)} {a.generation_type === "image" ? "imágenes" : "videos"}
                 </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={imageUnlimited}
-                  onChange={(e) => setImageUnlimited(e.target.checked)}
-                />
-                <InfinityIcon className="h-3 w-3" /> Ilimitado
-              </label>
-              <Input
-                type="number"
-                min={0}
-                placeholder="Límite mensual"
-                value={imageLimitInput}
-                disabled={imageUnlimited}
-                onChange={(e) => setImageLimitInput(e.target.value)}
-                className="bg-background"
-              />
-            </div>
-          </div>
-
-          {/* Videos */}
-          <div className="bg-muted/40 rounded-lg p-4 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <VideoIcon className="h-4 w-4" /> Videos
-            </div>
-            <div className="text-xs text-muted-foreground">
-              Usado este mes:{" "}
-              <span className="text-foreground font-medium">
-                {summary.usage.video.used}
-              </span>{" "}
-              /{" "}
-              <span className="text-foreground font-medium">
-                {fmtLimit(summary.usage.video.effective_limit)}
-              </span>
-              {summary.adjustments_total.video !== 0 && (
-                <span className="ml-1">
-                  (base {fmtLimit(summary.policy.monthly_video_limit)} + ajustes{" "}
-                  {summary.adjustments_total.video >= 0 ? "+" : ""}
-                  {summary.adjustments_total.video})
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={videoUnlimited}
-                  onChange={(e) => setVideoUnlimited(e.target.checked)}
-                />
-                <InfinityIcon className="h-3 w-3" /> Ilimitado
-              </label>
-              <Input
-                type="number"
-                min={0}
-                placeholder="Límite mensual"
-                value={videoLimitInput}
-                disabled={videoUnlimited}
-                onChange={(e) => setVideoLimitInput(e.target.value)}
-                className="bg-background"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex justify-end">
-          <Button size="sm" onClick={savePolicy} disabled={savingPolicy}>
-            {savingPolicy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Guardar política"}
-          </Button>
-        </div>
-
-        <p className="text-xs text-muted-foreground mt-3">
-          Texto, audio y música no se cuentan. La cuota se cuenta por generación completada
-          (sin importar calidad ni modelo).
-        </p>
-      </div>
-
-      {/* Ajustes mensuales */}
-      <div className="bg-card rounded-xl border border-border/50 p-6">
-        <h3 className="text-sm font-medium mb-4">Créditos adicionales del mes</h3>
-
-        {adjustments.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            No hay ajustes registrados.
-          </p>
-        ) : (
-          <div className="space-y-1 mb-4">
-            {adjustments.map((a) => (
-              <div
-                key={a.id}
-                className="flex items-center justify-between bg-muted/40 rounded-lg px-3 py-2 text-sm"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-mono text-muted-foreground">
-                    {String(a.period_month).padStart(2, "0")}/{a.period_year}
-                  </span>
-                  <span
-                    className={
-                      a.delta >= 0 ? "text-green-400 font-medium" : "text-red-400 font-medium"
-                    }
-                  >
-                    {a.delta >= 0 ? "+" : ""}
-                    {a.delta}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {a.generation_type === "image" ? "imágenes" : "videos"}
-                  </span>
-                  {a.reason && (
-                    <span className="text-xs text-muted-foreground">— {a.reason}</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {a.created_by_name || a.created_by_email || "—"} ·{" "}
-                    {formatDateLocal(a.created_at)}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 hover:bg-red-500/10"
-                    onClick={() => deleteAdjustment(a.id)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                  </Button>
-                </div>
+                <span className="ml-2 text-muted-foreground">{monthName(a.period_year, a.period_month)}</span>
               </div>
-            ))}
-          </div>
-        )}
-
-        <div className="border-t border-border/40 pt-4 mt-4">
-          <p className="text-xs text-muted-foreground mb-2">
-            Agregar créditos para {String(summary.period.month).padStart(2, "0")}/
-            {summary.period.year}
-          </p>
-          <div className="flex flex-col md:flex-row md:items-center gap-2">
-            <Select value={adjType} onValueChange={(v) => setAdjType(v as GenType)}>
-              <SelectTrigger className="md:w-40 bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="image">Imágenes</SelectItem>
-                <SelectItem value="video">Videos</SelectItem>
-              </SelectContent>
-            </Select>
-            <Input
-              type="number"
-              placeholder="+N créditos (o -N)"
-              value={adjDelta}
-              onChange={(e) => setAdjDelta(e.target.value)}
-              className="md:w-40 bg-background"
-            />
-            <Input
-              placeholder="Razón (opcional)"
-              value={adjReason}
-              onChange={(e) => setAdjReason(e.target.value)}
-              className="flex-1 bg-background"
-            />
-            <Button size="sm" onClick={createAdjustment} disabled={creatingAdj || !adjDelta} className="gap-1">
-              {creatingAdj ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              Agregar
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Usuarios exentos */}
-      <div className="bg-card rounded-xl border border-border/50 p-6">
-        <h3 className="text-sm font-medium mb-1">Usuarios exentos</h3>
-        <p className="text-xs text-muted-foreground mb-4">
-          Estos usuarios se saltan los límites del cliente. Su consumo tampoco descuenta del
-          pool. No son administradores: solo no aplican cuota.
-        </p>
-
-        {exceptions.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            No hay usuarios exentos.
-          </p>
-        ) : (
-          <div className="space-y-2 mb-4">
-            {exceptions.map((e) => (
-              <div
-                key={e.id}
-                className="flex items-center justify-between bg-muted/40 rounded-lg px-3 py-2"
-              >
-                <div className="flex items-center gap-3">
-                  {e.user_image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={e.user_image}
-                      alt={e.user_name || e.user_email}
-                      width={28}
-                      height={28}
-                      className="rounded-full"
-                    />
-                  ) : (
-                    <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-xs font-medium">
-                      {(e.user_name || e.user_email).charAt(0).toUpperCase()}
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-sm font-medium leading-none">
-                      {e.user_name || e.user_email}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {e.user_email}
-                      {e.reason ? ` · ${e.reason}` : ""}
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 hover:bg-red-500/10"
-                  onClick={() => deleteException(e.user_id)}
-                >
-                  <X className="h-3.5 w-3.5 text-red-400" />
-                </Button>
+              <div className="text-[13px] text-muted-foreground">
+                {a.reason && `${a.reason}. `}
+                Agregado el {formatDateLocal(a.created_at)}
+                {(a.created_by_name || a.created_by_email) && ` por ${a.created_by_name || a.created_by_email}`}
               </div>
-            ))}
-          </div>
-        )}
+            </ListRow>
+          ))}
+        </ul>
+        <AdjustmentForm url={`${base}/credits/adjustments`} period={summary.period} month={month} onSaved={refresh} />
+      </Section>
 
-        <div className="border-t border-border/40 pt-4 mt-4 flex flex-col md:flex-row md:items-center gap-2">
-          <Select
-            value={excUserId}
-            onValueChange={setExcUserId}
-            disabled={availableForException.length === 0}
-          >
-            <SelectTrigger className="md:flex-1 bg-background">
-              <SelectValue
-                placeholder={
-                  availableForException.length === 0
-                    ? "No hay usuarios disponibles"
-                    : "Seleccionar usuario..."
-                }
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {availableForException.map((u) => (
-                <SelectItem key={u.id} value={String(u.id)}>
-                  {u.name || u.email}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Input
-            placeholder="Razón (opcional)"
-            value={excReason}
-            onChange={(e) => setExcReason(e.target.value)}
-            className="flex-1 bg-background"
-          />
-          <Button size="sm" onClick={createException} disabled={!excUserId || creatingExc}>
-            {creatingExc ? <Loader2 className="h-4 w-4 animate-spin" /> : "Eximir"}
-          </Button>
-        </div>
-      </div>
+      <Section title="Personas sin límite" description="Pueden generar aunque se acabe la cuota, y lo que hacen no la descuenta.">
+        <FormError>{error}</FormError>
+        <ul>
+          {exceptions.map((e) => (
+            <ListRow
+              key={e.id}
+              actions={removeButton(`Quitar a ${e.user_name || e.user_email}`, {
+                title: `¿Quitar a ${e.user_name || e.user_email}?`,
+                description: "Desde ahora le aplicará la cuota del cliente.",
+                action: "Quitar",
+                run: removing(`${base}/exceptions/${e.user_id}`),
+              })}
+            >
+              <Person name={e.user_name} email={e.user_email} image={e.user_image} note={e.reason} />
+            </ListRow>
+          ))}
+        </ul>
+        <AddPerson
+          people={users.filter((u) => !u.deleted_at && !exceptions.some((e) => e.user_id === u.id))}
+          action="Agregar sin límite"
+          onAdd={async (userId) => {
+            const problem = await send(`${base}/exceptions`, "POST", { user_id: userId, reason: reason.trim() || null });
+            setError(problem);
+            if (problem) return false;
+            setReason("");
+            await refresh();
+            return true;
+          }}
+        >
+          <input aria-label="Motivo (opcional)" placeholder="Motivo (opcional)" value={reason} onChange={(e) => setReason(e.target.value)} className={cn(fieldClass, "sm:max-w-xs")} />
+        </AddPerson>
+      </Section>
     </div>
+  );
+}
+
+function Limits({ summary, url, onSaved }: { summary: CreditsSummary; url: string; onSaved: () => Promise<void> }) {
+  const saved = { image: summary.policy.monthly_image_limit, video: summary.policy.monthly_video_limit };
+  const [limits, setLimits] = useState({
+    image: { unlimited: saved.image === null, value: String(saved.image ?? "") },
+    video: { unlimited: saved.video === null, value: String(saved.video ?? "") },
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const next = (type: GenType) => (limits[type].unlimited ? null : Number(limits[type].value));
+  const changed = TYPES.some(({ id }) => limits[id].unlimited !== (saved[id] === null) || (!limits[id].unlimited && limits[id].value !== String(saved[id])));
+
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const problem = await send(url, "PUT", { monthly_image_limit: next("image"), monthly_video_limit: next("video") });
+        setError(problem);
+        if (!problem) await onSaved();
+        setBusy(false);
+      }}
+    >
+      <FormError>{error}</FormError>
+      <div className="grid gap-x-12 gap-y-10 md:grid-cols-2">
+        {TYPES.map(({ id, label }) => {
+          const { used, effective_limit: limit } = summary.usage[id];
+          const adjusted = summary.adjustments_total[id];
+          const full = limit !== null && used >= limit;
+          return (
+            <div key={id}>
+              <h3 className="text-sm text-muted-foreground">{label}</h3>
+              <p className="mt-1 text-sm">
+                <span className="font-display text-[28px] tabular-nums">{count(used)}</span>
+                <span className="ml-2 text-muted-foreground">{limit === null ? "sin límite" : `de ${count(limit)}`}</span>
+              </p>
+              {limit !== null && (
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <div className={cn("h-full rounded-full", full ? "bg-destructive" : "bg-brand")} style={{ width: `${limit > 0 ? Math.min(100, (used / limit) * 100) : 100}%` }} />
+                </div>
+              )}
+              <p className="mt-2 min-h-5 text-[13px] text-muted-foreground">
+                {limit === 0 ? "Bloqueado: nadie puede generar. " : full ? "Cuota agotada. " : ""}
+                {adjusted !== 0 && saved[id] !== null && `Incluye ${signed(adjusted)} de ajustes de este mes.`}
+              </p>
+              <SwitchRow label="Sin límite mensual" checked={limits[id].unlimited} onChange={(unlimited) => setLimits({ ...limits, [id]: { ...limits[id], unlimited } })} />
+              {!limits[id].unlimited && (
+                <label className="mt-2 block space-y-2">
+                  <span className="block text-sm font-semibold">Límite al mes</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    required
+                    value={limits[id].value}
+                    onChange={(e) => setLimits({ ...limits, [id]: { ...limits[id], value: e.target.value } })}
+                    className={fieldClass}
+                  />
+                  <span className="block text-[13px] text-muted-foreground">Con 0 queda bloqueado.</span>
+                </label>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {changed && (
+        <QuietButton type="submit" disabled={busy} className="mt-6">
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Guardar límites
+        </QuietButton>
+      )}
+    </form>
+  );
+}
+
+function AdjustmentForm({ url, period, month, onSaved }: { url: string; period: CreditsSummary["period"]; month: string; onSaved: () => Promise<void> }) {
+  const [type, setType] = useState<GenType>("image");
+  const [delta, setDelta] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="mt-4 space-y-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const problem = await send(url, "POST", {
+          period_year: period.year,
+          period_month: period.month,
+          generation_type: type,
+          delta: Number(delta),
+          reason: reason.trim() || null,
+        });
+        setError(problem);
+        if (!problem) {
+          setDelta("");
+          setReason("");
+          await onSaved();
+        }
+        setBusy(false);
+      }}
+    >
+      <FormError>{error}</FormError>
+      <p className="text-sm font-semibold">Ajustar {month}</p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <select aria-label="Tipo" value={type} onChange={(e) => setType(e.target.value as GenType)} className={cn(fieldClass, "sm:w-36")}>
+          {TYPES.map((t) => (
+            <option key={t.id} value={t.id}>{t.label}</option>
+          ))}
+        </select>
+        <input type="number" step={1} required aria-label="Cantidad (negativa para restar)" placeholder="Ej: 50 o -50" value={delta} onChange={(e) => setDelta(e.target.value)} className={cn(fieldClass, "sm:w-36")} />
+        <input aria-label="Motivo (opcional)" placeholder="Motivo (opcional)" value={reason} onChange={(e) => setReason(e.target.value)} className={cn(fieldClass, "sm:max-w-xs")} />
+        <QuietButton type="submit" disabled={busy || !Number(delta)}>
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Agregar ajuste
+        </QuietButton>
+      </div>
+    </form>
   );
 }

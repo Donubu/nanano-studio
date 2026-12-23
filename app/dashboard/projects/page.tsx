@@ -3,34 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { EyeOff, Loader2, Lock, Pencil, Plus } from "lucide-react";
-import {
-  BrandButton,
-  ClientMark,
-  EmptyRow,
-  Field,
-  FilterTabs,
-  FormError,
-  PageHeader,
-  PageLoading,
-  QuietButton,
-  SearchField,
-  SortHead,
-  StatusTag,
-  SwitchRow,
-  dialogClass,
-  fieldClass,
-} from "@/components/dashboard/ui";
+import { EyeOff, Lock, Pencil, Plus } from "lucide-react";
+import { ProjectFormDialog, ProjectStatus } from "@/components/dashboard/project-form";
+import { BrandButton, ClientMark, EmptyRow, FilterTabs, PageHeader, PageLoading, SearchField, SortHead } from "@/components/dashboard/ui";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatDateLocal } from "@/lib/utils";
-
-interface Client {
-  id: number;
-  name: string;
-  logo: string | null;
-}
 
 interface Project {
   id: number;
@@ -48,12 +26,6 @@ interface Project {
   created_at: string;
 }
 
-const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "neutral" }> = {
-  active: { label: "Activo", tone: "ok" },
-  paused: { label: "Pausado", tone: "warn" },
-  completed: { label: "Completado", tone: "neutral" },
-  cancelled: { label: "Cancelado", tone: "bad" },
-};
 const TABS = [
   { id: "all", label: "Todos" },
   { id: "active", label: "Activos" },
@@ -69,22 +41,12 @@ const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu,
 export default function ProjectsPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "last_message_at", dir: "desc" });
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
-  const [formData, setFormData] = useState({
-    title: "",
-    description: "",
-    client_id: "",
-    status: "active",
-    hidden: false,
-  });
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
 
   const fetchProjects = useCallback(async () => {
     try {
@@ -100,80 +62,18 @@ export default function ProjectsPage() {
     }
   }, []);
 
-  const fetchClients = useCallback(async () => {
-    try {
-      const res = await fetch("/api/clients");
-      if (res.ok) {
-        const data = await res.json();
-        setClients(data);
-      }
-    } catch (err) {
-      console.error("Error fetching clients:", err);
-    }
-  }, []);
-
   useEffect(() => {
     fetchProjects();
-    fetchClients();
-  }, [fetchProjects, fetchClients]);
+  }, [fetchProjects]);
 
   const openCreateDialog = () => {
     setEditingProject(null);
-    setFormData({ title: "", description: "", client_id: "", status: "active", hidden: false });
-    setError("");
     setIsDialogOpen(true);
   };
 
   const openEditDialog = (project: Project) => {
     setEditingProject(project);
-    setFormData({
-      title: project.title,
-      description: project.description || "",
-      client_id: project.client_id?.toString() || "",
-      status: project.status,
-      hidden: !!project.hidden,
-    });
-    setError("");
     setIsDialogOpen(true);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setSaving(true);
-
-    try {
-      const url = editingProject
-        ? `/api/projects/${editingProject.id}`
-        : "/api/projects";
-      const method = editingProject ? "PUT" : "POST";
-
-      const payload = {
-        ...formData,
-        client_id: formData.client_id ? Number(formData.client_id) : null,
-      };
-
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || "Error al guardar");
-        return;
-      }
-
-      setIsDialogOpen(false);
-      fetchProjects();
-    } catch (err) {
-      console.error("Error:", err);
-      setError("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
   };
 
   const matching = useMemo(
@@ -230,7 +130,6 @@ export default function ProjectsPage() {
         <TableBody>
           {rows.length === 0 && <EmptyRow colSpan={8}>{projects.length === 0 ? "Todavía no hay proyectos." : "Ningún proyecto coincide."}</EmptyRow>}
           {rows.map((project) => {
-            const state = STATUS[project.status] ?? { label: project.status, tone: "neutral" as const };
             const cost = Number(project.estimated_cost) || 0;
             return (
               <TableRow key={project.id} onClick={() => router.push(`/dashboard/projects/${project.id}`)} className="cursor-pointer">
@@ -254,7 +153,7 @@ export default function ProjectsPage() {
                     <span className="text-muted-foreground">Sin cliente</span>
                   )}
                 </TableCell>
-                <TableCell><StatusTag tone={state.tone}>{state.label}</StatusTag></TableCell>
+                <TableCell><ProjectStatus status={project.status} /></TableCell>
                 <TableCell className={cn("text-right tabular-nums", !project.conversation_count && "text-muted-foreground")}>
                   {Number(project.conversation_count).toLocaleString("es-CL")}
                 </TableCell>
@@ -276,48 +175,7 @@ export default function ProjectsPage() {
         </TableBody>
       </Table>
 
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className={dialogClass}>
-          <DialogHeader>
-            <DialogTitle>{editingProject ? "Editar proyecto" : "Crear proyecto"}</DialogTitle>
-            <DialogDescription className="sr-only">Datos del proyecto</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <FormError>{error}</FormError>
-            <Field label="Nombre">
-              <input required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} className={fieldClass} />
-            </Field>
-            <Field label="Descripción (opcional)">
-              <textarea rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} className={cn(fieldClass, "h-auto resize-none py-2.5")} />
-            </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Cliente">
-                <select value={formData.client_id} onChange={(e) => setFormData({ ...formData, client_id: e.target.value })} className={fieldClass}>
-                  <option value="">Sin cliente</option>
-                  {clients.map((client) => (
-                    <option key={client.id} value={client.id}>{client.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Estado">
-                <select value={formData.status} onChange={(e) => setFormData({ ...formData, status: e.target.value })} className={fieldClass}>
-                  {Object.entries(STATUS).map(([id, { label }]) => (
-                    <option key={id} value={id}>{label}</option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <SwitchRow label="Ocultar proyecto" hint="Solo lo ven los administradores" checked={formData.hidden} onChange={(hidden) => setFormData({ ...formData, hidden })} />
-            <DialogFooter>
-              <QuietButton type="button" onClick={() => setIsDialogOpen(false)}>Cancelar</QuietButton>
-              <BrandButton type="submit" disabled={saving}>
-                {saving && <Loader2 className="animate-spin" aria-hidden />}
-                {editingProject ? "Guardar" : "Crear proyecto"}
-              </BrandButton>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ProjectFormDialog open={isDialogOpen} onOpenChange={setIsDialogOpen} project={editingProject} onSaved={fetchProjects} />
     </div>
   );
 }

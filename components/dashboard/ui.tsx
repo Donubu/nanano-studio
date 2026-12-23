@@ -1,9 +1,12 @@
 "use client";
 
-import { useId, type ComponentProps, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Search } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import Link from "next/link";
+import { ArrowDown, ArrowLeft, ArrowUp, Loader2, MoreHorizontal, Search } from "lucide-react";
 import { ClientLogo } from "@/components/studio/client-logo";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
@@ -55,7 +58,7 @@ export function SearchField({ value, onChange, label }: { value: string; onChang
 export function FilterTabs<T extends string>({ value, onChange, options, label }: {
   value: T;
   onChange: (value: T) => void;
-  options: { id: T; label: string; count: number }[];
+  options: { id: T; label: string; count?: number }[];
   label: string;
 }) {
   return (
@@ -71,7 +74,8 @@ export function FilterTabs<T extends string>({ value, onChange, options, label }
             value === o.id ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >
-          {o.label} <span className="ml-1 font-normal tabular-nums text-muted-foreground">{o.count}</span>
+          {o.label}
+          {o.count !== undefined && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{o.count}</span>}
         </button>
       ))}
     </div>
@@ -186,5 +190,139 @@ export function PageLoading() {
     <div role="status" aria-label="Cargando" className="flex h-64 items-center justify-center">
       <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" aria-hidden />
     </div>
+  );
+}
+
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="-mt-2 inline-flex h-10 items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground">
+      <ArrowLeft className="h-4 w-4" aria-hidden /> {children}
+    </Link>
+  );
+}
+
+export function Section({ title, description, actions, children }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="max-w-2xl">
+          <h2 className="font-display text-[22px]">{title}</h2>
+          {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Fila de una lista: contenido a la izquierda, acciones a la derecha. */
+export function ListRow({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+  return (
+    <li className="flex min-h-[60px] items-center gap-4 border-b py-2">
+      <div className="min-w-0 flex-1">{children}</div>
+      {actions}
+    </li>
+  );
+}
+
+export function Person({ name, email, image, note }: { name: string | null; email: string; image: string | null; note?: string | null }) {
+  const label = name || email;
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar className="h-9 w-9">
+        <AvatarImage src={image || undefined} alt="" />
+        <AvatarFallback className="bg-accent text-xs font-bold">{label.charAt(0).toUpperCase()}</AvatarFallback>
+      </Avatar>
+      <div className="min-w-0">
+        <div className="truncate font-semibold">{label}</div>
+        <div className="truncate text-[13px] text-muted-foreground">{[name && email, note].filter(Boolean).join(", ")}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Elegir a alguien de la lista y agregarlo. */
+export function AddPerson({ people, onAdd, action = "Agregar", children }: {
+  people: { id: number; name: string | null; email: string }[];
+  onAdd: (userId: number) => Promise<boolean>;
+  action?: string;
+  children?: ReactNode;
+}) {
+  const [userId, setUserId] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (people.length === 0) return null;
+  return (
+    <form
+      className="mt-4 flex flex-col gap-2 sm:flex-row"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        if (await onAdd(Number(userId))) setUserId("");
+        setBusy(false);
+      }}
+    >
+      <select required aria-label="Persona" value={userId} onChange={(e) => setUserId(e.target.value)} className={cn(fieldClass, "sm:max-w-xs")}>
+        <option value="">Elige una persona</option>
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>{p.name || p.email}</option>
+        ))}
+      </select>
+      {children}
+      <QuietButton type="submit" disabled={!userId || busy}>
+        {busy && <Loader2 className="animate-spin" aria-hidden />}
+        {action}
+      </QuietButton>
+    </form>
+  );
+}
+
+export interface ConfirmRequest {
+  title: string;
+  description: ReactNode;
+  action: string;
+  /** Devuelve null si salió bien o el error para mostrar. */
+  run: () => Promise<string | null>;
+}
+
+/** Pide confirmar algo que borra; el error queda en la misma ventana. */
+export function ConfirmDialog({ request, onClose }: { request: ConfirmRequest | null; onClose: () => void }) {
+  // Se conserva el último pedido para que el texto no desaparezca mientras se cierra.
+  const [shown, setShown] = useState<ConfirmRequest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (request && request !== shown) {
+    setShown(request);
+    setError(null);
+  }
+  return (
+    <Dialog open={!!request} onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className={dialogClass}>
+        <DialogHeader>
+          <DialogTitle>{shown?.title}</DialogTitle>
+          <DialogDescription>{shown?.description}</DialogDescription>
+        </DialogHeader>
+        <FormError>{error}</FormError>
+        <DialogFooter>
+          <QuietButton onClick={onClose} disabled={busy}>Cancelar</QuietButton>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            className="h-11 rounded-xl px-4 font-semibold"
+            onClick={async () => {
+              if (!request) return;
+              setBusy(true);
+              const failed = await request.run();
+              setBusy(false);
+              if (failed) setError(failed);
+              else onClose();
+            }}
+          >
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
+            {shown?.action}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

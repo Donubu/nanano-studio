@@ -51,7 +51,8 @@ Cómo trabajar:
 - Encontrar algo ya hecho ("la foto del faro que hizo Martín en noviembre", "mis favoritos de Lipigas") → buscar_generaciones, no recorras conversaciones una por una. Busca por las palabras del prompt: si no aparece, prueba con menos palabras o sinónimos.
 - Favoritos, etiquetas y colecciones → organizar_resultados. "Más resolución", "en 4K" o "cámara lenta" de algo ya hecho, sin cambiar su contenido → mejorar_resolucion (no lo generes de nuevo).
 - Entregar: link para ver una conversación sin cuenta → compartir_conversacion, solo si el usuario lo pide; todo lo de un canvas en un ZIP → descargar_canvas.
-- Cambiar el título o las instrucciones de una conversación → editar_conversacion.
+- Cambiar el título o las instrucciones de una conversación → editar_conversacion. Archivarla → archivar_conversacion (las propias; un administrador, cualquiera).
+- Proyectos y clientes no se pueden borrar desde acá, ni siquiera un administrador: si lo piden, dilo y deriva a Administración en la app. No lo hagas por el navegador.
 - Ubica el proyecto con listar_proyectos y mira sus modelos con ver_proyecto. No inventes proyectos ni modelos.
 - "una conversación tipo estudio con una foto de X y otra de Y" → crear_conversacion tipo estudio y UNA llamada a generar_imagenes con las dos.
 - "un canvas donde una imagen alimente un video" → crear_conversacion tipo canvas, guia_canvas, editar_canvas con los nodos y conexiones, y ejecutar_canvas solo si el usuario quiere generar.
@@ -305,6 +306,19 @@ export function createMcpServer(user: McpUser): McpServer {
     if (titulo === undefined && instrucciones === undefined) throw new AppError("Indica el título o las instrucciones nuevas.");
     await app.json(`/api/conversations/${c.id}`, { method: "PUT", body: { title: titulo, system_instruction: instrucciones } });
     return ok(describeConversation(await getConversation(user, c.id), open));
+  }));
+
+  // Lo único que se puede archivar por acá. Proyectos y clientes no se borran por MCP (ver app-client.ts).
+  server.registerTool("archivar_conversacion", {
+    title: "Archivar conversación",
+    description: "Archiva una conversación: sale de las listas del proyecto con todo lo que tiene, y se recupera en la app, en Archivados. Solo si el usuario lo pidió para esa conversación. Cada persona archiva las suyas; un administrador, cualquiera.",
+    inputSchema: { conversacion_id: conversationArg },
+    annotations: { ...CREATE, destructiveHint: true },
+  }, guard(async ({ conversacion_id }) => {
+    const c = await getConversation(user, conversacion_id);
+    if (!user.isAdmin && c.user_id !== user.id) throw new AppError(`La conversación ${c.id} es de otra persona: solo puede archivarla quien la creó o un administrador.`);
+    await app.json(`/api/conversations/${c.id}`, { method: "DELETE" });
+    return ok({ archivada: { id: c.id, titulo: c.title, proyecto: c.project_title }, aviso: "Se recupera en la app: proyecto → Archivados." });
   }));
 
   server.registerTool("ver_conversacion", {

@@ -37,10 +37,16 @@ async function sessionCookie(user: McpUser): Promise<string> {
 
 export class AppError extends Error {}
 
+/** Borrar un proyecto o un cliente no se permite por MCP, ni a administradores. */
+export function isForbiddenRequest(method: string | undefined, path: string): boolean {
+  return method?.toUpperCase() === "DELETE" && /^\/api\/(production\/)?(projects|clients)\/[^/?]+\/?(\?|$)/.test(path);
+}
+
 export class AppClient {
   constructor(readonly user: McpUser) {}
 
   async request(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> {
+    if (isForbiddenRequest(init.method, path)) throw new AppError("Los proyectos y clientes no se pueden borrar desde el conector.");
     const res = await fetch(`${localOrigin()}${path}`, {
       ...init,
       headers: { ...init.headers, cookie: await sessionCookie(this.user) },

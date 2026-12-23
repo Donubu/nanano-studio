@@ -90,18 +90,18 @@ export function BrandKitEditor({ kit, onSaved, onCancel, hideDefaultCheckbox = f
   };
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl p-4 space-y-3">
-      <div className="flex items-center gap-2">
+    <div className="space-y-3 rounded-2xl bg-card p-4">
+      <div className="flex flex-wrap items-center gap-2">
         <input
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Nombre del brand kit"
-          className="flex-1 bg-muted border border-border/50 rounded-md px-3 py-2 text-sm font-medium"
+          placeholder="Nombre del kit"
+          className="h-10 min-w-48 flex-1 rounded-lg border border-input bg-background px-3 text-sm font-semibold"
         />
         {!hideDefaultCheckbox && (
           <label
-            className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            className="flex cursor-pointer items-center gap-2 text-sm"
             title="Si está marcado, este kit se asocia automáticamente a los templates nuevos del cliente."
           >
             <input
@@ -109,7 +109,7 @@ export function BrandKitEditor({ kit, onSaved, onCancel, hideDefaultCheckbox = f
               checked={isDefault}
               onChange={(e) => setIsDefault(e.target.checked)}
             />
-            Default
+            Predeterminado
           </label>
         )}
         <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving}>
@@ -165,11 +165,11 @@ function Section({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border border-border/30 rounded-lg overflow-hidden">
+    <div className="overflow-hidden rounded-xl border">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-3 py-2 bg-muted/40 hover:bg-muted text-left"
+        className="w-full flex items-center gap-2 min-h-11 cursor-pointer px-3 py-2 text-left hover:bg-muted"
       >
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         <span className="text-sm font-medium">{title}</span>
@@ -206,13 +206,13 @@ function ColorsSection({
             type="color"
             value={it.value}
             onChange={(e) => update(idx, { value: e.target.value })}
-            className="w-9 h-9 rounded border border-border/50 bg-muted cursor-pointer"
+            className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border border-input bg-background p-1"
           />
           <input
             type="text"
             value={it.value}
             onChange={(e) => update(idx, { value: e.target.value })}
-            className="w-24 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs font-mono"
+            className="w-24 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm font-mono"
             placeholder="#ff0000"
           />
           <input
@@ -222,11 +222,11 @@ function ColorsSection({
               const label = e.target.value;
               update(idx, { label, name: deriveSlug(label, items, idx) });
             }}
-            className="flex-1 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="flex-1 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="Nombre del color"
           />
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remove(idx)}>
-            <Trash2 className="h-3.5 w-3.5 text-red-400" />
+          <Button variant="ghost" size="icon" aria-label="Quitar" className="h-10 w-10 cursor-pointer text-muted-foreground" onClick={() => remove(idx)}>
+            <Trash2 aria-hidden />
           </Button>
         </div>
       ))}
@@ -269,7 +269,7 @@ function FontsSection({
               const label = e.target.value;
               update(idx, { label, name: deriveSlug(label, items, idx) });
             }}
-            className="col-span-3 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="col-span-3 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="Nombre de la tipografía"
           />
           <div className="col-span-6">
@@ -285,11 +285,11 @@ function FontsSection({
             max={900}
             step={100}
             onChange={(e) => update(idx, { fontWeight: Number(e.target.value) })}
-            className="col-span-2 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="col-span-2 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="Peso"
           />
-          <Button variant="ghost" size="icon" className="h-7 w-7 col-span-1" onClick={() => remove(idx)}>
-            <Trash2 className="h-3.5 w-3.5 text-red-400" />
+          <Button variant="ghost" size="icon" aria-label="Quitar" className="h-10 w-10 cursor-pointer text-muted-foreground col-span-1" onClick={() => remove(idx)}>
+            <Trash2 aria-hidden />
           </Button>
         </div>
       ))}
@@ -329,7 +329,7 @@ function ScalesSection({
               const label = e.target.value;
               update(idx, { label, name: deriveSlug(label, items, idx) });
             }}
-            className="flex-1 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="flex-1 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="Nombre de la escala"
           />
           <input
@@ -337,11 +337,11 @@ function ScalesSection({
             value={it.fontSize}
             min={1}
             onChange={(e) => update(idx, { fontSize: Math.max(1, Number(e.target.value)) })}
-            className="w-20 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="w-20 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="px"
           />
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remove(idx)}>
-            <Trash2 className="h-3.5 w-3.5 text-red-400" />
+          <Button variant="ghost" size="icon" aria-label="Quitar" className="h-10 w-10 cursor-pointer text-muted-foreground" onClick={() => remove(idx)}>
+            <Trash2 aria-hidden />
           </Button>
         </div>
       ))}
@@ -371,7 +371,7 @@ function SpacingSection({
   const remove = (idx: number) => onChange(items.filter((_, i) => i !== idx));
 
   return (
-    <Section title="Spacing" count={items.length}>
+    <Section title="Espacios" count={items.length}>
       {items.map((it, idx) => (
         <div key={idx} className="flex items-center gap-2">
           <input
@@ -381,24 +381,24 @@ function SpacingSection({
               const label = e.target.value;
               update(idx, { label, name: deriveSlug(label, items, idx) });
             }}
-            className="flex-1 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
-            placeholder="Nombre del spacing"
+            className="flex-1 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
+            placeholder="Nombre del espacio"
           />
           <input
             type="number"
             value={it.value}
             min={0}
             onChange={(e) => update(idx, { value: Math.max(0, Number(e.target.value)) })}
-            className="w-20 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+            className="w-20 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
             placeholder="px"
           />
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remove(idx)}>
-            <Trash2 className="h-3.5 w-3.5 text-red-400" />
+          <Button variant="ghost" size="icon" aria-label="Quitar" className="h-10 w-10 cursor-pointer text-muted-foreground" onClick={() => remove(idx)}>
+            <Trash2 aria-hidden />
           </Button>
         </div>
       ))}
       <Button variant="ghost" size="sm" onClick={add} className="gap-1">
-        <Plus className="h-3.5 w-3.5" /> Agregar spacing
+        <Plus className="h-3.5 w-3.5" /> Agregar espacio
       </Button>
     </Section>
   );
@@ -547,7 +547,7 @@ function LogoRow({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={item.src} alt="" className="max-w-full max-h-full object-contain" />
           ) : (
-            <span className="text-[10px] text-muted-foreground">sin</span>
+            <span className="text-[11px] text-muted-foreground">Vacío</span>
           )}
         </div>
         <input
@@ -557,14 +557,14 @@ function LogoRow({
             const label = e.target.value;
             onUpdate({ label, name: deriveSlug(label, items, idx) });
           }}
-          className={cn("bg-muted border border-border/50 rounded px-2 py-1.5 text-xs", "w-40")}
+          className={cn("h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm", "w-40")}
           placeholder="Nombre del logo"
         />
         <input
           type="text"
           value={item.src}
           onChange={(e) => onUpdate({ src: e.target.value })}
-          className="flex-1 bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+          className="flex-1 h-10 min-w-0 rounded-lg border border-input bg-background px-3 text-sm"
           placeholder="Subir o arrastrar"
         />
         <input
@@ -580,7 +580,7 @@ function LogoRow({
         <Button
           variant="ghost"
           size="sm"
-          className="gap-1 h-8 px-2"
+          className="h-10 gap-1 px-2"
           onClick={() => fileInputRef.current?.click()}
           disabled={uploading}
           title="Subir desde tu equipo (se guarda en GCS)"
@@ -590,14 +590,14 @@ function LogoRow({
           ) : (
             <Upload className="h-3.5 w-3.5" />
           )}
-          <span className="text-[11px]">Subir</span>
+          Subir
         </Button>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onRemove}>
-          <Trash2 className="h-3.5 w-3.5 text-red-400" />
+        <Button variant="ghost" size="icon" aria-label="Quitar" className="h-10 w-10 cursor-pointer text-muted-foreground" onClick={onRemove}>
+          <Trash2 aria-hidden />
         </Button>
       </div>
       {uploadError && (
-        <p className="text-[10px] text-red-400 pl-12">{uploadError}</p>
+        <p className="pl-12 text-[13px] text-destructive">{uploadError}</p>
       )}
     </div>
   );
@@ -619,7 +619,7 @@ function RulesSection({
         onChange={(e) => onChange(e.target.value)}
         rows={4}
         placeholder="Notas y reglas para los productores (ej: el logo siempre con padding mínimo de 16px sobre fondo claro)…"
-        className="w-full bg-muted border border-border/50 rounded px-2 py-1.5 text-xs"
+        className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
       />
     </Section>
   );

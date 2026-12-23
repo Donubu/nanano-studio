@@ -242,17 +242,19 @@ export function ProjectCalendar({
           variant="ghost"
           size="icon"
           className={compact ? "h-7 w-7" : ""}
+          aria-label="Mes anterior"
           onClick={() => navigateMonth(-1)}
         >
           <ChevronLeft className={compact ? "h-4 w-4" : "h-5 w-5"} />
         </Button>
-        <h3 className={cn("font-semibold", compact ? "text-sm" : "text-lg")}>
+        <h3 className={cn(compact ? "text-sm font-semibold" : "font-display text-[22px]")}>
           {compact ? `${MONTH_NAMES[month].substring(0, 3)} ${year}` : `${MONTH_NAMES[month]} ${year}`}
         </h3>
         <Button
           variant="ghost"
           size="icon"
           className={compact ? "h-7 w-7" : ""}
+          aria-label="Mes siguiente"
           onClick={() => navigateMonth(1)}
         >
           <ChevronRight className={compact ? "h-4 w-4" : "h-5 w-5"} />
@@ -260,7 +262,7 @@ export function ProjectCalendar({
       </div>
 
       {/* Grid del calendario */}
-      <div className="border rounded-lg overflow-hidden">
+      <div className="overflow-hidden rounded-xl border">
         {/* Headers de días */}
         <div className="grid grid-cols-7 bg-muted/50">
           {dayNames.map((day) => (
@@ -302,16 +304,16 @@ export function ProjectCalendar({
                     cellHeight,
                     "p-1 text-left border-b border-r transition-colors",
                     hasActivity
-                      ? "hover:bg-accent cursor-pointer bg-primary/5"
+                      ? "hover:bg-accent cursor-pointer bg-card"
                       : "cursor-default",
-                    isToday && "ring-2 ring-inset ring-primary"
+                    isToday && "ring-2 ring-inset ring-brand"
                   )}
                 >
                   <span
                     className={cn(
                       "font-medium",
                       compact ? "text-[10px]" : "text-sm",
-                      isToday && "text-primary"
+                      isToday && "font-bold"
                     )}
                   >
                     {day.getDate()}
@@ -319,27 +321,27 @@ export function ProjectCalendar({
                   {hasActivity && (
                     <div className={cn("flex flex-wrap gap-0.5", compact ? "mt-0.5" : "mt-1")}>
                       {data.images > 0 && (
-                        <Badge variant="secondary" className={cn("gap-0.5", compact ? "text-[8px] px-0.5 py-0 h-3" : "text-[10px] px-1 py-0 h-4")}>
+                        <Badge variant="secondary" className={cn("gap-0.5", compact ? "text-[8px] px-0.5 py-0 h-3" : "h-5 gap-1 px-1.5 py-0 text-xs")}>
                           {data.images}
-                          <Image className={compact ? "h-2 w-2" : "h-2.5 w-2.5"} />
+                          <Image className={compact ? "h-2 w-2" : "h-3 w-3"} />
                         </Badge>
                       )}
                       {data.videos > 0 && (
-                        <Badge variant="secondary" className={cn("gap-0.5", compact ? "text-[8px] px-0.5 py-0 h-3" : "text-[10px] px-1 py-0 h-4")}>
+                        <Badge variant="secondary" className={cn("gap-0.5", compact ? "text-[8px] px-0.5 py-0 h-3" : "h-5 gap-1 px-1.5 py-0 text-xs")}>
                           {data.videos}
-                          <Video className={compact ? "h-2 w-2" : "h-2.5 w-2.5"} />
+                          <Video className={compact ? "h-2 w-2" : "h-3 w-3"} />
                         </Badge>
                       )}
                       {data.audios > 0 && !compact && (
-                        <Badge variant="secondary" className="text-[10px] px-1 py-0 h-4 gap-0.5">
+                        <Badge variant="secondary" className="h-5 gap-1 px-1.5 py-0 text-xs">
                           {data.audios}
-                          <Mic className="h-2.5 w-2.5" />
+                          <Mic className="h-3 w-3" />
                         </Badge>
                       )}
                       {data.music > 0 && !compact && (
-                        <Badge variant="secondary" className="text-[10px] px-1 py-0 h-4 gap-0.5">
+                        <Badge variant="secondary" className="h-5 gap-1 px-1.5 py-0 text-xs">
                           {data.music}
-                          <Music className="h-2.5 w-2.5" />
+                          <Music className="h-3 w-3" />
                         </Badge>
                       )}
                     </div>
