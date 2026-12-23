@@ -1,218 +1,149 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import {
-  Loader2,
-  ScrollText,
-  RefreshCw,
-  Server,
-  ArrowDown,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, RefreshCw } from "lucide-react";
+import { count } from "@/components/dashboard/activity";
+import { load } from "@/components/dashboard/send";
+import { PageHeader, PageLoading, QuietButton, SearchField, StatusTag, fieldClass } from "@/components/dashboard/ui";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import type { DockerContainer } from "@/lib/docker";
 
-interface Container {
-  id: string;
-  name: string;
-  image: string;
-  state: string;
-  status: string;
-}
+const REFRESH_MS = 5000;
+const LINES = [100, 300, 1000, 3000];
+
+// Docker antepone la hora en UTC a cada línea; se muestra en la de quien mira.
+const readable = (line: string) =>
+  line.replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.?\d*Z /, (_, time: string) => {
+    const d = new Date(`${time}Z`);
+    return `${d.toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("es-CL", { hour12: false })}  `;
+  });
 
 export default function LogsPage() {
-  const [containers, setContainers] = useState<Container[]>([]);
-  const [selectedContainer, setSelectedContainer] = useState<string>("");
-  const [logs, setLogs] = useState<string>("");
-  const [loading, setLoading] = useState(true);
-  const [loadingLogs, setLoadingLogs] = useState(false);
-  const [tail, setTail] = useState(300);
-  const [autoRefresh, setAutoRefresh] = useState(false);
-  const [available, setAvailable] = useState(true);
-  const logRef = useRef<HTMLPreElement>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [docker, setDocker] = useState<{ available: boolean; containers: DockerContainer[] } | null | undefined>(undefined);
+  const [container, setContainer] = useState("");
+  const [lines, setLines] = useState(300);
+  const [live, setLive] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [search, setSearch] = useState("");
+  const [result, setResult] = useState<{ key: string; container: string; logs: string | null } | null>(null);
+  const box = useRef<HTMLPreElement>(null);
+  // Se sigue el final solo si la persona ya estaba ahí: si subió a leer, no se la mueve.
+  const atEnd = useRef(true);
 
-  const fetchContainers = useCallback(async () => {
-    try {
-      const res = await fetch("/api/dashboard/logs");
-      if (res.ok) {
-        const data = await res.json();
-        setAvailable(data.available !== false);
-        setContainers(data.containers || []);
-      }
-    } catch {
-      // silent
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    load<{ available: boolean; containers: DockerContainer[] }>("/api/dashboard/logs").then((data) => {
+      setDocker(data);
+      setContainer(data?.containers.find((c) => c.running)?.id ?? "");
+    });
   }, []);
 
-  const fetchLogs = useCallback(async (containerId?: string) => {
-    const target = containerId || selectedContainer;
-    if (!target) return;
-    setLoadingLogs(true);
-    try {
-      const res = await fetch(`/api/dashboard/logs?container=${target}&tail=${tail}`);
-      if (res.ok) {
-        const data = await res.json();
-        setLogs(data.logs || "");
-      }
-    } catch {
-      // silent
-    } finally {
-      setLoadingLogs(false);
-    }
-  }, [selectedContainer, tail]);
+  const key = `${container}#${lines}#${version}`;
+  useEffect(() => {
+    if (!container) return;
+    let cancelled = false;
+    load<{ logs: string }>(`/api/dashboard/logs?container=${container}&tail=${lines}`).then((data) => {
+      if (!cancelled) setResult({ key: `${container}#${lines}#${version}`, container, logs: data?.logs ?? null });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [container, lines, version]);
+
+  const updating = !!container && result?.key !== key;
+  useEffect(() => {
+    // La espera parte cuando llegó la respuesta anterior.
+    if (!live || updating) return;
+    const timer = setTimeout(() => setVersion((v) => v + 1), REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [live, updating, key]);
+
+  const current = result?.container === container ? result : null;
+  const all = useMemo(() => (current?.logs ?? "").split("\n").filter(Boolean).map(readable), [current]);
+  const query = search.trim().toLowerCase();
+  const visible = useMemo(() => (query ? all.filter((l) => l.toLowerCase().includes(query)) : all), [all, query]);
 
   useEffect(() => {
-    fetchContainers();
-  }, [fetchContainers]);
+    const toEnd = () => {
+      if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
+    };
+    toEnd();
+    // La primera vez, la letra de ancho fijo carga después y cambia el alto.
+    let cancelled = false;
+    void document.fonts.ready.then(() => !cancelled && toEnd());
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
 
-  // Auto-refresh
-  useEffect(() => {
-    if (autoRefresh && selectedContainer) {
-      intervalRef.current = setInterval(() => fetchLogs(), 5000);
-      return () => {
-        if (intervalRef.current) clearInterval(intervalRef.current);
-      };
-    } else {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    }
-  }, [autoRefresh, selectedContainer, fetchLogs]);
+  if (docker === undefined) return <PageLoading />;
 
-  const handleSelectContainer = (id: string) => {
-    setSelectedContainer(id);
-    setLogs("");
-    if (id) fetchLogs(id);
-  };
-
-  const scrollToBottom = () => {
-    if (logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-    }
-  };
-
-  useEffect(() => {
-    if (logs && logRef.current) {
-      scrollToBottom();
-    }
-  }, [logs]);
-
-  if (loading) {
+  const header = <PageHeader title="Registros" description="Lo que escribe cada contenedor: sirve para investigar un error" />;
+  if (!docker?.available) {
     return (
-      <div className="flex items-center justify-center h-96">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (!available) {
-    return (
-      <div className="flex items-center justify-center h-96 text-muted-foreground">
-        Docker socket no disponible (solo funciona en producción)
-      </div>
-    );
-  }
-
-  const stateColor = (state: string) => {
-    if (state === "running") return "bg-emerald-500/20 text-emerald-400";
-    if (state === "exited") return "bg-red-500/20 text-red-400";
-    return "bg-yellow-500/20 text-yellow-400";
-  };
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-[32px] leading-tight">Docker Logs</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Visualizar logs de contenedores en tiempo real
+      <div className="space-y-6">
+        {header}
+        <p className="max-w-2xl text-muted-foreground">
+          {docker === null
+            ? "No se pudieron leer los contenedores. Recarga la página."
+            : "En este servidor los registros se ven en Coolify: abre el proyecto, elige el servicio (web, worker o redis) y entra a Logs."}
         </p>
       </div>
+    );
+  }
 
-      {/* Container selector */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-        {containers.map((c) => (
-          <button
-            key={c.id}
-            onClick={() => handleSelectContainer(c.id)}
-            className={cn(
-              "text-left p-3 rounded-lg border transition-colors",
-              selectedContainer === c.id
-                ? "border-primary bg-primary/10"
-                : "border-border/50 hover:border-border hover:bg-muted/50"
-            )}
+  const selected = docker.containers.find((c) => c.id === container);
+  return (
+    <div className="space-y-6">
+      {header}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Contenedor"
+            value={container}
+            onChange={(e) => {
+              atEnd.current = true;
+              setContainer(e.target.value);
+            }}
+            className={cn(fieldClass, "sm:w-72")}
           >
-            <div className="flex items-center gap-2 mb-1">
-              <Server className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="text-sm font-medium truncate">{c.name}</span>
-            </div>
-            <Badge className={cn("text-[10px] px-1.5 py-0", stateColor(c.state))}>
-              {c.state}
-            </Badge>
-            <p className="text-[10px] text-muted-foreground mt-1 truncate">{c.status}</p>
-          </button>
-        ))}
+            <option value="">Elige un contenedor</option>
+            {[true, false].map((running) => {
+              const group = docker.containers.filter((c) => c.running === running);
+              return group.length > 0 && (
+                <optgroup key={String(running)} label={running ? "Funcionando" : "Detenidos"}>
+                  {group.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </optgroup>
+              );
+            })}
+          </select>
+          <select aria-label="Cantidad de líneas" value={lines} onChange={(e) => setLines(Number(e.target.value))} className={cn(fieldClass, "w-40")}>
+            {LINES.map((n) => <option key={n} value={n}>{count(n)} líneas</option>)}
+          </select>
+          <SearchField value={search} onChange={setSearch} label="Buscar en estas líneas" />
+          <QuietButton onClick={() => setVersion((v) => v + 1)} disabled={!container || updating}>
+            {updating ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />} Actualizar
+          </QuietButton>
+          <label className="flex h-11 cursor-pointer items-center gap-2.5 px-1 text-sm">
+            <Switch checked={live} onCheckedChange={setLive} /> En vivo
+          </label>
+        </div>
+        {selected && <StatusTag tone={selected.running ? "ok" : "neutral"}>{selected.running ? "Funcionando" : "Detenido"} <span className="text-muted-foreground">{selected.status}</span></StatusTag>}
       </div>
 
-      {/* Log viewer */}
-      {selectedContainer && (
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <ScrollText className="h-5 w-5" />
-                {containers.find((c) => c.id === selectedContainer)?.name}
-              </CardTitle>
-              <div className="flex items-center gap-3">
-                <select
-                  className="bg-muted border border-border/50 rounded px-2 py-1 text-xs"
-                  value={tail}
-                  onChange={(e) => setTail(parseInt(e.target.value))}
-                >
-                  <option value={100}>100 líneas</option>
-                  <option value={300}>300 líneas</option>
-                  <option value={500}>500 líneas</option>
-                  <option value={1000}>1000 líneas</option>
-                  <option value={3000}>3000 líneas</option>
-                </select>
-                <button
-                  onClick={() => setAutoRefresh(!autoRefresh)}
-                  className={cn(
-                    "flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border transition-colors",
-                    autoRefresh
-                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-400"
-                      : "border-border/50 text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <RefreshCw className={cn("h-3 w-3", autoRefresh && "animate-spin")} />
-                  Auto
-                </button>
-                <button
-                  onClick={() => fetchLogs()}
-                  disabled={loadingLogs}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border border-border/50 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
-                >
-                  {loadingLogs ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                  Refresh
-                </button>
-                <button
-                  onClick={scrollToBottom}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border border-border/50 text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <ArrowDown className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <pre
-              ref={logRef}
-              className="bg-black/80 text-green-400 text-[11px] leading-[1.4] font-mono p-4 rounded-lg overflow-auto max-h-[70vh] whitespace-pre-wrap break-all"
-            >
-              {logs || (loadingLogs ? "Cargando..." : "Sin logs")}
-            </pre>
-          </CardContent>
-        </Card>
+      {container && (
+        <pre
+          ref={box}
+          tabIndex={0}
+          aria-label={`Registros de ${selected?.name ?? "contenedor"}`}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          }}
+          className="h-[60dvh] overflow-auto rounded-2xl bg-card p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          {!current ? "Cargando…" : current.logs === null ? "No se pudieron leer los registros." : visible.length ? visible.join("\n") : query ? "Ninguna línea coincide." : "Este contenedor no ha escrito nada."}
+        </pre>
       )}
     </div>
   );

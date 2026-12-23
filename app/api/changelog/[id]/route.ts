@@ -1,45 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { ResultSetHeader } from "mysql2";
 import { auth } from "@/auth";
+import { parseChangelog } from "@/lib/changelog-input";
 import pool from "@/lib/db";
-import { ResultSetHeader } from "mysql2";
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+type Context = { params: Promise<{ id: string }> };
+
+// PUT - Corrige una novedad. Quien ya la vio no la vuelve a ver.
+export async function PUT(request: NextRequest, { params }: Context) {
   const session = await auth();
-  if (!session?.user || session.user.role !== "admin") {
-    return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-  }
+  if (!session?.user || session.user.role !== "admin") return NextResponse.json({ error: "No autorizado" }, { status: 403 });
 
   const { id } = await params;
-  const { version, title, content, image_url } = await request.json();
-
-  if (!version || !title || !content) {
-    return NextResponse.json({ error: "Faltan campos requeridos" }, { status: 400 });
+  const input = parseChangelog(await request.json().catch(() => null));
+  if (typeof input === "string") return NextResponse.json({ error: input }, { status: 400 });
+  try {
+    const image = input.image_url !== undefined;
+    const [result] = await pool.query<ResultSetHeader>(
+      `UPDATE changelogs SET version = ?, title = ?, content = ?${image ? ", image_url = ?" : ""} WHERE id = ?`,
+      [input.version, input.title, input.content, ...(image ? [input.image_url] : []), id],
+    );
+    if (!result.affectedRows) return NextResponse.json({ error: "Esta novedad ya no existe." }, { status: 404 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+      return NextResponse.json({ error: `Ya hay una novedad con la versión ${input.version}.` }, { status: 409 });
+    }
+    console.error("Error al guardar la novedad:", error);
+    return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 });
   }
-
-  await pool.query<ResultSetHeader>(
-    `UPDATE changelogs SET version = ?, title = ?, content = ?, image_url = ? WHERE id = ?`,
-    [version, title, content, image_url || null, id]
-  );
-
-  return NextResponse.json({ ok: true });
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+// DELETE - Borra una novedad y quién la vio (en cascada)
+export async function DELETE(_request: NextRequest, { params }: Context) {
   const session = await auth();
-  if (!session?.user || session.user.role !== "admin") {
-    return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-  }
+  if (!session?.user || session.user.role !== "admin") return NextResponse.json({ error: "No autorizado" }, { status: 403 });
 
   const { id } = await params;
-
-  await pool.query(`DELETE FROM user_changelog_seen WHERE changelog_id = ?`, [id]);
-  await pool.query(`DELETE FROM changelogs WHERE id = ?`, [id]);
-
+  await pool.query("DELETE FROM changelogs WHERE id = ?", [id]);
   return NextResponse.json({ ok: true });
 }

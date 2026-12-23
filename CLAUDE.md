@@ -197,7 +197,7 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
 
 ## Interfaz — menú superior, Inicio y Proyecto
-- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; Administración en curso: base, Resumen, Proyectos, Clientes, Usuarios, Modelos, Estadísticas, Semanal por cliente, Generaciones, Conversaciones, Finanzas y las fichas de proyecto y cliente). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
+- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; Administración: base, Resumen, Proyectos, Clientes, Usuarios, Modelos, Estadísticas, Semanal por cliente, Generaciones, Conversaciones, Finanzas, Sistema y las fichas de proyecto y cliente). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
 - Tokens en `app/globals.css`: fondo casi negro, amarillo `--brand` como único acento. En oscuro `--primary` es el amarillo; en claro es casi negro (el amarillo no se lee sobre blanco), así que la acción principal usa `bg-brand`. Fuente Archivo; títulos con la utilidad `font-display`.
 - Pantallas sin proyecto (`HomeScreen`: inicio, canvas, proyectos) viven en "/" y se guardan en `history.state.homeScreen` para que funcione Atrás.
 - "Generar" en Inicio (`Composer` → `CreateRequest` → efecto `launch` de `chat-interface.tsx`): abre el proyecto, crea la pestaña, deja las opciones en el estado y recién ahí envía con `sendMessage`/`sendVideoMessage`/etc. Una opción nueva del compositor necesita su paso en ese efecto.
@@ -215,6 +215,8 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - Listados largos: `components/dashboard/filters.tsx` (`Choice`, `ClientProjectChoices`, `Pages`). Las piezas de una conversación se ven en `/dashboard/generations?conversation_id=`.
 - Costos de Google: `lib/gcp-billing.ts` copia BigQuery a `gcp_daily_costs`, una fila por día y producto (sin separar por región: la clave única no la incluye). Cada sincronización trae 400 días y reemplaza ese tramo. No hay sincronización automática: botón de `/dashboard/billing` o `scripts/sync-gcp-costs.ts`.
 - `budget_config` guarda las tarifas de la Calculadora IA (`lib/calculator-config.ts`) y también el saldo de la agencia (`finance.*`): a quien no es administrador se le entregan solo `CALCULATOR_KEYS`. Campos numéricos: `components/dashboard/number-field.tsx`.
+- Workers: `/api/dashboard/workers` lee solo texto e imagen (lo demás no usa cola) y corta a los 4 s si Redis no responde. Registros lee el socket de Docker (`lib/docker.ts`), que en Coolify no está montado: ahí la pantalla manda a los Logs de Coolify.
+- Novedades: `components/dashboard/changelog-form.tsx` y el aviso `components/chat/changelog-modal.tsx` (misma clase `changelogProse`). Guardar sin `image_url` conserva la imagen.
 - `project_users` ya no decide nada (no hay pestaña de equipo). `client_users` solo decide quién cotiza para el cliente en la Calculadora IA.
 - `generation_count` de `GET /api/projects` viene fijo en 0 (no se recorren los mensajes): usar `conversation_count` y `last_message_at`.
 

@@ -1,227 +1,136 @@
 import { NextResponse } from "next/server";
+import { Queue, type Job } from "bullmq";
+import type { RowDataPacket } from "mysql2";
 import { auth } from "@/auth";
-import { Queue } from "bullmq";
-import { isRedisConfigured, getRedisConnection } from "@/lib/redis";
-import { STREAM_QUEUE_NAME, type StreamJobData, IMAGEN_QUEUE_NAME, type ImagenJobData } from "@/lib/queue";
+import pool from "@/lib/db";
+import { IMAGEN_QUEUE_NAME, STREAM_QUEUE_NAME } from "@/lib/queue";
+import { getRedisConnection, isRedisConfigured } from "@/lib/redis";
 
-// Reuse Queue instances across requests to avoid connection leaks
-let streamQueue: Queue<StreamJobData> | null = null;
-let imagenQueue: Queue<ImagenJobData> | null = null;
-
-function getQueues(connection: ReturnType<typeof getRedisConnection>) {
-  if (!streamQueue) {
-    streamQueue = new Queue<StreamJobData>(STREAM_QUEUE_NAME, {
-      connection: connection as never,
-    });
-  }
-  if (!imagenQueue) {
-    imagenQueue = new Queue<ImagenJobData>(IMAGEN_QUEUE_NAME, {
-      connection: connection as never,
-    });
-  }
-  return { streamQueue, imagenQueue };
+// Lo que se lee de un trabajo. Al terminar, el worker borra el resto para liberar memoria.
+interface JobInfo {
+  modelId?: string;
+  conversationId?: string;
+  generationType?: string;
+  labels?: { user_name?: string; project_name?: string };
+  workerName?: string;
 }
 
+export interface QueueJob {
+  key: string;
+  model: string;
+  type: string;
+  user: string | null;
+  project: string | null;
+  worker: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  error: string | null;
+}
+
+export interface WorkersStatus {
+  /** "off": sin configurar; "down": configurado, pero no responde. */
+  redis: "ok" | "off" | "down";
+  workers: number;
+  waiting: number;
+  active: QueueJob[];
+  finished: QueueJob[];
+}
+
+const RECENT = 20;
+const TIMEOUT_MS = 4000;
+
+// Las colas se reutilizan entre pedidos para no abrir conexiones de más.
+let queues: Queue<JobInfo>[] | null = null;
+const getQueues = () => (queues ??= [STREAM_QUEUE_NAME, IMAGEN_QUEUE_NAME].map((name) => new Queue<JobInfo>(name, { connection: getRedisConnection() as never })));
+
+const empty = (redis: WorkersStatus["redis"]): WorkersStatus => ({ redis, workers: 0, waiting: 0, active: [], finished: [] });
+
+function describe(job: Job<JobInfo>, queue: string): QueueJob {
+  const { modelId, generationType, labels, workerName } = job.data;
+  return {
+    key: `${queue}-${job.id}`,
+    model: modelId ?? "Sin modelo",
+    type: generationType ?? (queue === IMAGEN_QUEUE_NAME ? "image" : "text"),
+    user: labels?.user_name || null,
+    project: labels?.project_name || null,
+    worker: workerName || null,
+    startedAt: job.processedOn ?? null,
+    finishedAt: job.finishedOn ?? null,
+    error: job.failedReason || null,
+  };
+}
+
+async function readQueues(): Promise<WorkersStatus> {
+  const connection = getRedisConnection();
+  const [perQueue, clients] = await Promise.all([
+    Promise.all(
+      getQueues().map(async (queue) => {
+        const [counts, active, completed, failed] = await Promise.all([
+          queue.getJobCounts("waiting", "delayed", "prioritized"),
+          queue.getJobs(["active"]),
+          queue.getJobs(["completed"], 0, RECENT - 1),
+          queue.getJobs(["failed"], 0, RECENT - 1),
+        ]);
+        const list = (jobs: Job<JobInfo>[]) => jobs.filter((j) => j?.data).map((j) => describe(j, queue.name));
+        return {
+          waiting: Object.values(counts).reduce((a, b) => a + b, 0),
+          active: list(active),
+          // Un trabajo que falló y después terminó bien conserva el error anterior.
+          finished: [...list(completed).map((j) => ({ ...j, error: null })), ...list(failed).map((j) => ({ ...j, error: j.error ?? "Error sin detalle" }))],
+        };
+      }),
+    ),
+    connection.client("LIST") as Promise<string>,
+  ]);
+
+  // Cada proceso espera trabajo con una conexión bloqueada por cola: son dos por worker.
+  const names = [STREAM_QUEUE_NAME, IMAGEN_QUEUE_NAME].map((n) => `name=bull:${Buffer.from(n).toString("base64")}`);
+  const waiting = clients.split("\n").filter((line) => line.includes("cmd=bzpopmin") && names.some((n) => line.includes(n))).length;
+
+  return {
+    redis: "ok",
+    workers: Math.ceil(waiting / 2),
+    waiting: perQueue.reduce((sum, q) => sum + q.waiting, 0),
+    active: perQueue.flatMap((q) => q.active).sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)),
+    finished: perQueue.flatMap((q) => q.finished).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)),
+  };
+}
+
+/** El catálogo tiene el nombre que ve la gente; el trabajo guarda el id del proveedor. */
+async function nameModels(status: WorkersStatus) {
+  const jobs = [...status.active, ...status.finished];
+  if (!jobs.length) return;
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT model_id, display_name AS name FROM models WHERE model_id IN (?)", [[...new Set(jobs.map((j) => j.model))]]);
+  const names = new Map(rows.map((r) => [r.model_id, r.name]));
+  for (const job of jobs) job.model = names.get(job.model) ?? job.model;
+}
+
+// GET - Workers conectados y trabajos de texto e imagen (solo administradores)
 export async function GET() {
   try {
     const session = await auth();
+    if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    if (session.user.role !== "admin") return NextResponse.json({ error: "No autorizado" }, { status: 403 });
+    if (!isRedisConfigured()) return NextResponse.json(empty("off"));
 
-    if (!session?.user) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
-
-    if (session.user.role !== "admin") {
-      return NextResponse.json({ error: "No autorizado" }, { status: 403 });
-    }
-
-    if (!isRedisConfigured()) {
-      return NextResponse.json({
-        configured: false,
-        queue: { waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 },
-        activeJobs: [],
-        failedJobs: [],
-      });
-    }
-
-    const connection = getRedisConnection();
-
-    {
-      const { streamQueue, imagenQueue } = getQueues(connection);
-
-      // Fetch all data in parallel (counts, active, completed, failed, client list)
-      const [
-        streamCounts, imagenCounts,
-        streamActiveRaw, imagenActiveRaw,
-        streamCompletedRaw, imagenCompletedRaw,
-        streamFailedRaw, imagenFailedRaw,
-        clientList,
-      ] = await Promise.all([
-        streamQueue.getJobCounts("waiting", "active", "completed", "failed", "delayed"),
-        imagenQueue.getJobCounts("waiting", "active", "completed", "failed", "delayed"),
-        streamQueue.getJobs(["active"]),
-        imagenQueue.getJobs(["active"]),
-        streamQueue.getJobs(["completed"], 0, 19),
-        imagenQueue.getJobs(["completed"], 0, 19),
-        streamQueue.getJobs(["failed"], 0, 19),
-        imagenQueue.getJobs(["failed"], 0, 19),
-        connection.client("LIST") as Promise<string>,
-      ]);
-
-      const counts = {
-        waiting: (streamCounts.waiting || 0) + (imagenCounts.waiting || 0),
-        active: (streamCounts.active || 0) + (imagenCounts.active || 0),
-        completed: (streamCounts.completed || 0) + (imagenCounts.completed || 0),
-        failed: (streamCounts.failed || 0) + (imagenCounts.failed || 0),
-        delayed: (streamCounts.delayed || 0) + (imagenCounts.delayed || 0),
-      };
-
-      // Active jobs
-      const mapActiveJob = (job: { id?: string; data: { modelId: string; conversationId: string; generationType?: string; labels?: { user_name?: string; project_name?: string }; workerName?: string }; processedOn?: number }, queueLabel: string) => ({
-        id: job.id,
-        queue: queueLabel,
-        model: job.data.modelId,
-        conversationId: job.data.conversationId,
-        generationType: job.data.generationType || queueLabel,
-        project: job.data.labels?.project_name || "—",
-        user: job.data.labels?.user_name || "—",
-        worker: job.data.workerName || "—",
-        startedAt: job.processedOn || null,
-      });
-
-      const activeJobs = [
-        ...streamActiveRaw.filter((j) => j?.data).map((j) => mapActiveJob(j, "stream")),
-        ...imagenActiveRaw.filter((j) => j?.data).map((j) => mapActiveJob(j as never, "imagen")),
-      ];
-
-      // Completed jobs (most recent 20 combined)
-      const mapCompletedJob = (job: { id?: string; data?: { modelId?: string; generationType?: string; labels?: { user_name?: string; project_name?: string }; workerName?: string }; finishedOn?: number; processedOn?: number }, queueLabel: string) => ({
-        id: job.id,
-        queue: queueLabel,
-        model: job.data?.modelId || "—",
-        generationType: job.data?.generationType || queueLabel,
-        user: job.data?.labels?.user_name || "—",
-        project: job.data?.labels?.project_name || "—",
-        worker: job.data?.workerName || "—",
-        completedAt: job.finishedOn || null,
-        duration: job.finishedOn && job.processedOn ? job.finishedOn - job.processedOn : null,
-      });
-
-      const completedJobs = [
-        ...streamCompletedRaw.filter((j) => j?.data).map((j) => mapCompletedJob(j, "stream")),
-        ...imagenCompletedRaw.filter((j) => j?.data).map((j) => mapCompletedJob(j as never, "imagen")),
-      ]
-        .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0))
-        .slice(0, 20);
-
-      // Failed jobs (most recent 20 combined)
-      const mapFailedJob = (job: { id?: string; data?: { modelId?: string; generationType?: string; qualityTier?: string; labels?: { user_name?: string; project_name?: string }; workerName?: string }; failedReason?: string; finishedOn?: number }, queueLabel: string) => ({
-        id: job.id,
-        queue: queueLabel,
-        model: job.data?.modelId || "—",
-        generationType: job.data?.generationType || queueLabel,
-        user: job.data?.labels?.user_name || "—",
-        project: job.data?.labels?.project_name || "—",
-        worker: job.data?.workerName || "—",
-        error: job.failedReason || "Unknown error",
-        failedAt: job.finishedOn || null,
-      });
-
-      const failedJobs = [
-        ...streamFailedRaw.filter((j) => j?.data).map((j) => mapFailedJob(j, "stream")),
-        ...imagenFailedRaw.filter((j) => j?.data).map((j) => mapFailedJob(j as never, "imagen")),
-      ]
-        .sort((a, b) => (b.failedAt || 0) - (a.failedAt || 0))
-        .slice(0, 20);
-
-      // Compute stats from the already-fetched completed jobs (no extra query)
-      interface StatEntry { totalMs: number; count: number; minMs: number; maxMs: number }
-      const statsMap: Record<string, Record<string, StatEntry>> = {
-        byModel: {},
-        byType: {},
-        byWorker: {},
-      };
-
-      const addStat = (group: Record<string, StatEntry>, key: string, durationMs: number) => {
-        if (!group[key]) group[key] = { totalMs: 0, count: 0, minMs: Infinity, maxMs: 0 };
-        group[key].totalMs += durationMs;
-        group[key].count++;
-        if (durationMs < group[key].minMs) group[key].minMs = durationMs;
-        if (durationMs > group[key].maxMs) group[key].maxMs = durationMs;
-      };
-
-      const allStatsJobs = [
-        ...streamCompletedRaw.filter((j) => j?.data),
-        ...imagenCompletedRaw.filter((j) => j?.data),
-      ];
-
-      for (const job of allStatsJobs) {
-        const duration = job.finishedOn && job.processedOn ? job.finishedOn - job.processedOn : null;
-        if (!duration || duration <= 0) continue;
-        const d = job.data as unknown as Record<string, unknown> | undefined;
-        const model = (d?.modelId as string) || "unknown";
-        const genType = (d?.generationType as string) || "imagen";
-        const worker = (d?.workerName as string) || "unknown";
-        addStat(statsMap.byModel, model, duration);
-        addStat(statsMap.byType, genType, duration);
-        addStat(statsMap.byWorker, worker, duration);
-      }
-
-      const formatStats = (group: Record<string, StatEntry>) =>
-        Object.entries(group)
-          .map(([key, s]) => ({
-            key,
-            count: s.count,
-            avgMs: Math.round(s.totalMs / s.count),
-            minMs: s.minMs === Infinity ? 0 : s.minMs,
-            maxMs: s.maxMs,
-          }))
-          .sort((a, b) => b.count - a.count);
-
-      const stats = {
-        byModel: formatStats(statsMap.byModel),
-        byType: formatStats(statsMap.byType),
-        byWorker: formatStats(statsMap.byWorker),
-        sampleSize: allStatsJobs.filter(j => j.finishedOn && j.processedOn).length,
-      };
-
-      // Count unique worker processes
-      const clientLines = clientList.split("\n");
-      const streamB64 = Buffer.from(STREAM_QUEUE_NAME).toString("base64");
-      const imagenB64 = Buffer.from(IMAGEN_QUEUE_NAME).toString("base64");
-      const bzpopminCount = clientLines.filter((line) =>
-        (line.includes(`name=bull:${streamB64}`) || line.includes(`name=bull:${imagenB64}`))
-        && line.includes("cmd=bzpopmin")
-      ).length;
-      const workerCount = Math.ceil(bzpopminCount / 2);
-
-      return NextResponse.json({
-        configured: true,
-        workers: workerCount,
-        queue: counts,
-        activeJobs,
-        completedJobs,
-        failedJobs,
-        stats,
-      });
-    }
+    // Con Redis caído, BullMQ reintenta sin fin: se corta para poder avisar.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), TIMEOUT_MS);
+    });
+    const status = await Promise.race([
+      readQueues().catch((error) => {
+        console.error("Error al leer las colas:", error);
+        return null;
+      }),
+      timeout,
+    ]);
+    clearTimeout(timer);
+    if (!status) return NextResponse.json(empty("down"));
+    await nameModels(status);
+    return NextResponse.json(status);
   } catch (error) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    // Redis LOADING state is transient — return a clear message instead of 500
-    if (errMsg.includes("LOADING")) {
-      return NextResponse.json({
-        configured: true,
-        workers: 0,
-        queue: { waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 },
-        activeJobs: [],
-        completedJobs: [],
-        failedJobs: [],
-        warning: "Redis is restarting, stats will be available shortly",
-      });
-    }
-    console.error("Error fetching worker stats:", error);
-    return NextResponse.json(
-      { error: "Error al obtener estado de workers" },
-      { status: 500 }
-    );
+    console.error("Error al obtener el estado de los workers:", error);
+    return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 });
   }
 }

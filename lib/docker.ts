@@ -1,18 +1,26 @@
+import { accessSync } from "node:fs";
 import http from "node:http";
 
+// Lectura de los contenedores por el socket de Docker. En producción (Coolify) no está
+// montado: ahí los registros se ven en Coolify.
 const DOCKER_SOCKET = "/var/run/docker.sock";
+const API = "/v1.43";
+const TIMEOUT_MS = 10_000;
 
-function dockerRequest(path: string): Promise<string> {
+/** Lo respondido por Docker sin decodificar: los registros traen encabezados binarios. */
+function dockerGet(path: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const req = http.request(
-      { socketPath: DOCKER_SOCKET, path, method: "GET" },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
-        res.on("error", reject);
-      }
-    );
+    const req = http.request({ socketPath: DOCKER_SOCKET, path: API + path, method: "GET", timeout: TIMEOUT_MS }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () => {
+        const body = Buffer.concat(chunks);
+        if (res.statusCode === 200) resolve(body);
+        else reject(new Error(`Docker respondió ${res.statusCode}: ${body.toString("utf-8").slice(0, 300)}`));
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("Docker no respondió a tiempo")));
     req.on("error", reject);
     req.end();
   });
@@ -21,64 +29,48 @@ function dockerRequest(path: string): Promise<string> {
 export interface DockerContainer {
   id: string;
   name: string;
-  image: string;
-  state: string;
+  running: boolean;
   status: string;
 }
 
 export async function listContainers(): Promise<DockerContainer[]> {
-  const raw = await dockerRequest("/v1.43/containers/json?all=true");
-  const containers = JSON.parse(raw) as Array<{
-    Id: string;
-    Names: string[];
-    Image: string;
-    State: string;
-    Status: string;
-  }>;
-  return containers.map((c) => ({
-    id: c.Id.slice(0, 12),
-    name: c.Names[0]?.replace(/^\//, "") || c.Id.slice(0, 12),
-    image: c.Image,
-    state: c.State,
-    status: c.Status,
-  }));
+  const list = JSON.parse((await dockerGet("/containers/json?all=true")).toString("utf-8")) as { Id: string; Names: string[]; State: string; Status: string }[];
+  return list
+    .map((c) => ({ id: c.Id.slice(0, 12), name: c.Names[0]?.replace(/^\//, "") || c.Id.slice(0, 12), running: c.State === "running", status: c.Status }))
+    .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name));
 }
 
-export async function getContainerLogs(
-  containerId: string,
-  tail: number = 200
-): Promise<string> {
-  const raw = await dockerRequest(
-    `/v1.43/containers/${encodeURIComponent(containerId)}/logs?stdout=true&stderr=true&tail=${tail}&timestamps=true`
-  );
-  // Docker multiplexed stream: each frame has 8-byte header
-  // For TTY containers, it's raw text. Clean up control chars either way.
-  const lines: string[] = [];
+/**
+ * Junta la salida de un contenedor. Sin TTY, Docker manda bloques con un encabezado de
+ * 8 bytes (tipo, tres ceros y largo); con TTY, texto directo.
+ */
+export function joinLogFrames(data: Buffer): string {
+  const parts: Buffer[] = [];
   let i = 0;
-  const buf = Buffer.from(raw, "binary");
-  while (i < buf.length) {
-    // Check if this looks like a multiplexed stream header
-    const streamType = buf[i];
-    if ((streamType === 0 || streamType === 1 || streamType === 2) && buf.length >= i + 8) {
-      const frameSize = buf.readUInt32BE(i + 4);
-      if (frameSize > 0 && frameSize < 1024 * 1024 && i + 8 + frameSize <= buf.length) {
-        const line = buf.subarray(i + 8, i + 8 + frameSize).toString("utf-8");
-        lines.push(line);
-        i += 8 + frameSize;
-        continue;
-      }
+  while (i < data.length) {
+    const framed = data.length >= i + 8 && data[i] <= 2 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 0;
+    if (!framed) {
+      parts.push(data.subarray(i));
+      break;
     }
-    // Fallback: treat rest as raw text
-    lines.push(buf.subarray(i).toString("utf-8"));
-    break;
+    const end = i + 8 + data.readUInt32BE(i + 4);
+    parts.push(data.subarray(i + 8, end));
+    i = end;
   }
-  return lines.join("");
+  // Se decodifica todo junto: un acento puede quedar partido entre dos bloques.
+  return Buffer.concat(parts).toString("utf-8");
+}
+
+export async function getContainerLogs(containerId: string, tail: number): Promise<string> {
+  const query = `stdout=true&stderr=true&tail=${tail}&timestamps=true`;
+  const text = joinLogFrames(await dockerGet(`/containers/${encodeURIComponent(containerId)}/logs?${query}`));
+  // Códigos de color de la terminal.
+  return text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 }
 
 export function isDockerAvailable(): boolean {
   try {
-    const fs = require("fs");
-    fs.accessSync(DOCKER_SOCKET);
+    accessSync(DOCKER_SOCKET);
     return true;
   } catch {
     return false;
