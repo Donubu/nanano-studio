@@ -229,9 +229,11 @@ export async function DELETE(
       [id]
     );
 
-    if (conversations[0].count > 0) {
+    const [messages] = await pool.execute<RowDataPacket[]>("SELECT 1 FROM messages WHERE model_id = ? LIMIT 1", [id]);
+
+    if (conversations[0].count > 0 || messages.length > 0) {
       return NextResponse.json(
-        { error: "No se puede eliminar: hay conversaciones usando este modelo" },
+        { error: "No se puede eliminar porque ya se usó. Retíralo para que nadie más lo elija." },
         { status: 400 }
       );
     }

@@ -39,7 +39,8 @@ export async function GET(request: NextRequest) {
       const [[{ total }]] = await pool.execute<(RowDataPacket & { total: number })[]>(
         `SELECT COUNT(*) as total FROM users ${whereClause}`
       );
-      const [rows] = await pool.execute<UserRow[]>(
+      // query y no execute: MySQL 8.4 rechaza LIMIT ? numérico en consultas preparadas
+      const [rows] = await pool.query<UserRow[]>(
         `SELECT id, email, name, image, role, cargo, ai_calculator_access, can_create_projects, can_use_openrouter, can_view_usage, has_personal_space, blocked_at, deleted_at, created_at FROM users ${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
         [limit, offset]
       );

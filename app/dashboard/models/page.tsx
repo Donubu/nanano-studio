@@ -1,872 +1,431 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useCallback, useEffect, useState } from "react";
+import { Archive, Eye, EyeOff, Loader2, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { load, send } from "@/components/dashboard/send";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Plus, Pencil, Trash2, Loader2, Image, AudioLines, Video, DollarSign, Sparkles, Clapperboard, Mic, Archive, Music, Star } from "lucide-react";
+  BrandButton,
+  ConfirmDialog,
+  Field,
+  FilterTabs,
+  FormError,
+  ListRow,
+  PageHeader,
+  PageLoading,
+  QuietButton,
+  RowMenu,
+  Section,
+  SwitchRow,
+  dialogClass,
+  fieldClass,
+  type ConfirmRequest,
+} from "@/components/dashboard/ui";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { OPENROUTER_MODEL_CAPS } from "@/lib/openrouter-video-caps";
+import { cn } from "@/lib/utils";
 
-interface Model {
+type ModelType = "text" | "image" | "video" | "audio" | "music";
+const TYPES: { id: ModelType; label: string }[] = [
+  { id: "text", label: "Texto" },
+  { id: "image", label: "Imagen" },
+  { id: "video", label: "Video" },
+  { id: "audio", label: "Voz" },
+  { id: "music", label: "Música" },
+];
+
+const PROVIDERS: Record<string, string> = {
+  gemini: "Google (API Gemini)",
+  vertex: "Google (Vertex)",
+  omni: "Google (Omni)",
+  chirp: "Google (Chirp)",
+  kling: "Kling",
+  openrouter: "OpenRouter",
+  xai: "xAI",
+};
+
+/** Precios en USD. `types`: dónde se usa cada uno. */
+const COSTS = [
+  { key: "cost_input_per_million", label: "Entrada, por millón de tokens", types: ["text"] },
+  { key: "cost_output_per_million", label: "Salida, por millón de tokens", types: ["text"] },
+  { key: "cost_image_1k", label: "Imagen 1K", types: ["image"] },
+  { key: "cost_image_2k", label: "Imagen 2K", types: ["image"] },
+  { key: "cost_image_4k", label: "Imagen 4K", types: ["image"] },
+  { key: "cost_video_per_second", label: "Segundo de video", types: ["video"] },
+  { key: "cost_audio_per_minute", label: "Minuto de voz", types: ["audio"] },
+] as const satisfies { key: string; label: string; types: ModelType[] }[];
+type CostKey = (typeof COSTS)[number]["key"];
+
+const INPUTS = [
+  { key: "supports_images", label: "Imágenes" },
+  { key: "supports_audio", label: "Audio" },
+  { key: "supports_video", label: "Video" },
+] as const;
+type InputKey = (typeof INPUTS)[number]["key"];
+
+type Model = Record<CostKey, number | string> & Record<InputKey, boolean | number> & {
   id: number;
   model_id: string;
   display_name: string;
   description: string | null;
-  is_active: boolean;
-  is_obsolete: boolean;
+  is_active: boolean | number;
+  is_obsolete: boolean | number;
+  is_default: boolean | number;
   replaced_by_model_id: number | null;
-  supports_images: boolean;
-  supports_audio: boolean;
-  supports_video: boolean;
-  supports_image_generation: boolean;
-  supports_video_generation: boolean;
-  supports_audio_generation: boolean;
-  supports_music_generation: boolean;
-  supports_reference_images: boolean;
   max_tokens: number;
-  cost_input_per_million: number;
-  cost_output_per_million: number;
-  cost_image_1k: number;
-  cost_image_2k: number;
-  cost_image_4k: number;
-  cost_video_per_second: number;
-  cost_audio_per_minute: number;
-  generation_type: string;
-  is_default: boolean;
-  created_at: string;
+  api_backend: string | null;
+  generation_type: ModelType;
+};
+
+type Status = "disponibles" | "inactivos" | "retirados";
+const statusOf = (m: Model): Status => (m.is_obsolete ? "retirados" : m.is_active ? "disponibles" : "inactivos");
+const EMPTY: Record<Status, string> = {
+  disponibles: "No hay modelos disponibles. Nadie puede generar hasta que actives uno.",
+  inactivos: "No hay modelos inactivos.",
+  retirados: "No hay modelos retirados.",
+};
+
+// Un segundo de video o un minuto de voz pueden costar fracciones de centavo.
+const price = (n: number) => `US$${n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 5 })}`;
+const range = (values: number[]) => {
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return min === max ? price(min) : `${price(min)} a ${price(max)}`;
+};
+
+/** Lo que cuesta, en la unidad en que se cobra. */
+function priceOf(m: Model): { value: string; unit: string } | null {
+  if (m.api_backend === "openrouter") {
+    const pricing = OPENROUTER_MODEL_CAPS[m.model_id]?.pricing;
+    if (!pricing) return null;
+    const rates = Object.values(pricing.rates).filter((r): r is number => !!r);
+    return pricing.unit === "second"
+      ? { value: range(rates), unit: "por segundo, según resolución" }
+      : { value: range(rates.map((r) => r * 1_000_000)), unit: "por millón de tokens, según resolución" };
+  }
+  const n = (key: CostKey) => Number(m[key]) || 0;
+  const tokens = n("cost_input_per_million") || n("cost_output_per_million")
+    ? { value: `${price(n("cost_input_per_million"))} / ${price(n("cost_output_per_million"))}`, unit: "por millón de tokens, entrada / salida" }
+    : null;
+  if (m.generation_type === "music") return { value: "Precio fijo", unit: "por canción" };
+  if (m.generation_type === "video") return n("cost_video_per_second") ? { value: price(n("cost_video_per_second")), unit: "por segundo" } : null;
+  if (m.generation_type === "audio") return n("cost_audio_per_minute") ? { value: price(n("cost_audio_per_minute")), unit: "por minuto" } : tokens;
+  if (m.generation_type === "image") {
+    const sizes = [n("cost_image_1k"), n("cost_image_2k"), n("cost_image_4k")].filter(Boolean);
+    return sizes.length ? { value: range(sizes), unit: "por imagen, según tamaño" } : null;
+  }
+  return tokens;
 }
 
 export default function ModelsPage() {
-  const [models, setModels] = useState<Model[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [editingModel, setEditingModel] = useState<Model | null>(null);
-  const [deletingModel, setDeletingModel] = useState<Model | null>(null);
-  const [formData, setFormData] = useState({
-    model_id: "",
-    display_name: "",
-    description: "",
-    is_active: true,
-    supports_images: false,
-    supports_audio: false,
-    supports_video: false,
-    supports_image_generation: false,
-    supports_video_generation: false,
-    supports_audio_generation: false,
-    supports_music_generation: false,
-    supports_reference_images: false,
-    max_tokens: 8192,
-    cost_input_per_million: 0,
-    cost_output_per_million: 0,
-    cost_image_1k: 0,
-    cost_image_2k: 0,
-    cost_image_4k: 0,
-    cost_video_per_second: 0,
-    cost_audio_per_minute: 0,
-  });
-  const [isObsoleteDialogOpen, setIsObsoleteDialogOpen] = useState(false);
-  const [obsoletingModel, setObsoletingModel] = useState<Model | null>(null);
-  const [replacementModelId, setReplacementModelId] = useState<number | null>(null);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [models, setModels] = useState<Model[] | null>(null);
+  const [status, setStatus] = useState<Status>("disponibles");
+  const [form, setForm] = useState<{ model: Model | null } | null>(null);
+  const [retiring, setRetiring] = useState<Model | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchModels = useCallback(async () => {
-    try {
-      const res = await fetch("/api/models?active=false");
-      if (res.ok) {
-        const data = await res.json();
-        setModels(data);
-      }
-    } catch (err) {
-      console.error("Error fetching models:", err);
-    } finally {
-      setLoading(false);
+  const refresh = useCallback(async () => {
+    const list = await load<Model[]>("/api/models?active=false");
+    if (list) setModels(list);
+    else {
+      setModels((prev) => prev ?? []);
+      setError("No se pudieron cargar los modelos. Recarga la página.");
     }
   }, []);
 
   useEffect(() => {
-    fetchModels();
-  }, [fetchModels]);
+    void (async () => refresh())();
+  }, [refresh]);
 
-  const openCreateDialog = () => {
-    setEditingModel(null);
-    setFormData({
-      model_id: "",
-      display_name: "",
-      description: "",
-      is_active: true,
-      supports_images: false,
-      supports_audio: false,
-      supports_video: false,
-      supports_image_generation: false,
-      supports_video_generation: false,
-      supports_audio_generation: false,
-    supports_music_generation: false,
-      supports_reference_images: false,
-      max_tokens: 8192,
-      cost_input_per_million: 0,
-      cost_output_per_million: 0,
-      cost_image_1k: 0,
-      cost_image_2k: 0,
-      cost_image_4k: 0,
-      cost_video_per_second: 0,
-      cost_audio_per_minute: 0,
+  if (!models) return <PageLoading />;
+
+  const update = async (model: Model, change: object) => {
+    const failed = await send(`/api/models/${model.id}`, "PUT", change);
+    setError(failed);
+    if (!failed) await refresh();
+  };
+  const askDelete = (model: Model) =>
+    setConfirm({
+      title: `¿Eliminar ${model.display_name}?`,
+      description: "Se borra de la lista y no se puede recuperar. Solo se puede si nadie lo ha usado; si ya se usó, retíralo.",
+      action: "Eliminar modelo",
+      run: async () => {
+        const failed = await send(`/api/models/${model.id}`, "DELETE");
+        if (!failed) await refresh();
+        return failed;
+      },
     });
-    setError("");
-    setIsDialogOpen(true);
-  };
 
-  const openEditDialog = (model: Model) => {
-    setEditingModel(model);
-    setFormData({
-      model_id: model.model_id,
-      display_name: model.display_name,
-      description: model.description || "",
-      is_active: model.is_active,
-      supports_images: !!model.supports_images,
-      supports_audio: !!model.supports_audio,
-      supports_video: !!model.supports_video,
-      supports_image_generation: !!model.supports_image_generation,
-      supports_video_generation: !!model.supports_video_generation,
-      supports_audio_generation: !!model.supports_audio_generation,
-      supports_music_generation: !!model.supports_music_generation,
-      supports_reference_images: !!model.supports_reference_images,
-      max_tokens: model.max_tokens,
-      cost_input_per_million: Number(model.cost_input_per_million) || 0,
-      cost_output_per_million: Number(model.cost_output_per_million) || 0,
-      cost_image_1k: Number(model.cost_image_1k) || 0,
-      cost_image_2k: Number(model.cost_image_2k) || 0,
-      cost_image_4k: Number(model.cost_image_4k) || 0,
-      cost_video_per_second: Number(model.cost_video_per_second) || 0,
-      cost_audio_per_minute: Number(model.cost_audio_per_minute) || 0,
-    });
-    setError("");
-    setIsDialogOpen(true);
-  };
-
-  const openDeleteDialog = (model: Model) => {
-    setDeletingModel(model);
-    setIsDeleteDialogOpen(true);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setSaving(true);
-
-    try {
-      const url = editingModel
-        ? `/api/models/${editingModel.id}`
-        : "/api/models";
-      const method = editingModel ? "PUT" : "POST";
-
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || "Error al guardar");
-        return;
-      }
-
-      setIsDialogOpen(false);
-      fetchModels();
-    } catch (err) {
-      console.error("Error:", err);
-      setError("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deletingModel) return;
-    setSaving(true);
-
-    try {
-      const res = await fetch(`/api/models/${deletingModel.id}`, {
-        method: "DELETE",
-      });
-
-      if (res.ok) {
-        setIsDeleteDialogOpen(false);
-        fetchModels();
-      } else {
-        const data = await res.json();
-        alert(data.error || "Error al eliminar");
-      }
-    } catch (err) {
-      console.error("Error:", err);
-      alert("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openObsoleteDialog = (model: Model) => {
-    setObsoletingModel(model);
-    setReplacementModelId(null);
-    setError("");
-    setIsObsoleteDialogOpen(true);
-  };
-
-  const handleMarkObsolete = async () => {
-    if (!obsoletingModel) return;
-    setSaving(true);
-    setError("");
-
-    try {
-      const res = await fetch(`/api/models/${obsoletingModel.id}/obsolete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          replacement_model_id: replacementModelId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || "Error al marcar como obsoleto");
-        return;
-      }
-
-      setIsObsoleteDialogOpen(false);
-      fetchModels();
-    } catch (err) {
-      console.error("Error:", err);
-      setError("Error de conexión");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleActive = async (model: Model) => {
-    try {
-      const res = await fetch(`/api/models/${model.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_active: !model.is_active }),
-      });
-      if (!res.ok) alert((await res.json()).error || "Error al cambiar el estado");
-      fetchModels();
-    } catch (err) {
-      console.error("Error:", err);
-    }
-  };
-
-  const makeDefault = async (model: Model) => {
-    const res = await fetch(`/api/models/${model.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_default: true }),
-    });
-    if (!res.ok) alert((await res.json()).error || "Error al cambiar el predeterminado");
-    fetchModels();
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const shown = models.filter((m) => statusOf(m) === status);
+  const total = (s: Status) => models.filter((m) => statusOf(m) === s).length;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-[32px] leading-tight">Modelos</h1>
-          <p className="text-muted-foreground">
-            Todo modelo activo queda disponible en todos los proyectos. Los de OpenRouter, solo para los usuarios que tú habilites.
-          </p>
-        </div>
-        <Button onClick={openCreateDialog} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Nuevo Modelo
-        </Button>
-      </div>
+    <div className="space-y-8">
+      <PageHeader title="Modelos" description="Los disponibles aparecen en todos los proyectos. Los de OpenRouter, solo a quienes tengan ese permiso en Usuarios.">
+        <BrandButton onClick={() => setForm({ model: null })}>
+          <Plus aria-hidden /> Agregar modelo
+        </BrandButton>
+      </PageHeader>
 
-      <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow className="border-border/50 hover:bg-transparent">
-              <TableHead className="text-muted-foreground">Nombre</TableHead>
-              <TableHead className="text-muted-foreground">Model ID</TableHead>
-              <TableHead className="text-muted-foreground">Capacidades</TableHead>
-              <TableHead className="text-muted-foreground">Max Tokens</TableHead>
-              <TableHead className="text-muted-foreground text-center">Predeterminado</TableHead>
-              <TableHead className="text-muted-foreground">Estado</TableHead>
-              <TableHead className="w-[100px] text-muted-foreground">Acciones</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {models.length === 0 ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
-                  No hay modelos registrados
-                </TableCell>
-              </TableRow>
-            ) : (
-              models.map((model) => (
-                <TableRow key={model.id} className={`border-border/50 hover:bg-accent/50 ${model.is_obsolete ? "opacity-50" : ""}`}>
-                  <TableCell>
-                    <div>
-                      <div className="font-medium flex items-center gap-2">
-                        {model.display_name}
-                        {!!model.is_obsolete && (
-                          <Badge className="bg-orange-500/20 text-orange-400 text-[10px]">Obsoleto</Badge>
-                        )}
+      <FilterTabs
+        label="Estado de los modelos"
+        value={status}
+        onChange={setStatus}
+        options={[
+          { id: "disponibles", label: "Disponibles", count: total("disponibles") },
+          { id: "inactivos", label: "Inactivos", count: total("inactivos") },
+          { id: "retirados", label: "Retirados", count: total("retirados") },
+        ]}
+      />
+      <FormError>{error}</FormError>
+      {shown.length === 0 && !error && <p className="py-4 text-muted-foreground">{EMPTY[status]}</p>}
+
+      <div className="space-y-12">
+        {TYPES.map((type) => {
+          const list = shown.filter((m) => m.generation_type === type.id);
+          if (list.length === 0) return null;
+          return (
+            <Section key={type.id} title={type.label}>
+              <ul>
+                {list.map((m) => {
+                  const cost = priceOf(m);
+                  const replacement = models.find((r) => r.id === m.replaced_by_model_id);
+                  return (
+                    <ListRow
+                      key={m.id}
+                      actions={
+                        <RowMenu label={`Acciones de ${m.display_name}`}>
+                          {status === "disponibles" && !m.is_default && (
+                            <DropdownMenuItem onClick={() => update(m, { is_default: true })}><Star aria-hidden /> Usar por defecto</DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem onClick={() => setForm({ model: m })}><Pencil aria-hidden /> Editar</DropdownMenuItem>
+                          {status === "disponibles" && !m.is_default && (
+                            <DropdownMenuItem onClick={() => update(m, { is_active: false })}><EyeOff aria-hidden /> Desactivar</DropdownMenuItem>
+                          )}
+                          {status === "inactivos" && (
+                            <DropdownMenuItem onClick={() => update(m, { is_active: true })}><Eye aria-hidden /> Activar</DropdownMenuItem>
+                          )}
+                          {status !== "retirados" && (
+                            <DropdownMenuItem onClick={() => setRetiring(m)}><Archive aria-hidden /> Retirar</DropdownMenuItem>
+                          )}
+                          {!m.is_default && (
+                            <DropdownMenuItem variant="destructive" onClick={() => askDelete(m)}><Trash2 aria-hidden /> Eliminar</DropdownMenuItem>
+                          )}
+                        </RowMenu>
+                      }
+                    >
+                      <div className="grid gap-x-6 gap-y-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-3">
+                            <span className="font-semibold">{m.display_name}</span>
+                            {!!m.is_default && (
+                              <span className="flex items-center gap-1.5 text-[13px]"><Star className="h-3.5 w-3.5 fill-brand text-brand" aria-hidden /> Por defecto</span>
+                            )}
+                          </div>
+                          <div className="text-[13px] break-words text-muted-foreground">
+                            {m.api_backend ? (PROVIDERS[m.api_backend] ?? m.api_backend) : "Sin proveedor"}, <span className="font-mono text-xs">{m.model_id}</span>
+                          </div>
+                          {status === "retirados" && replacement && (
+                            <div className="text-[13px] text-muted-foreground">Reemplazado por {replacement.display_name}</div>
+                          )}
+                        </div>
+                        <div className="text-[13px] text-muted-foreground md:text-right">
+                          {cost ? (
+                            <>
+                              <span className="font-semibold tabular-nums text-foreground md:block md:text-sm">{cost.value}</span> {cost.unit}
+                            </>
+                          ) : (
+                            "Sin precio definido"
+                          )}
+                        </div>
                       </div>
-                      {model.description && (
-                        <div className="text-xs text-muted-foreground truncate max-w-[200px]">
-                          {model.description}
-                        </div>
-                      )}
-                      {!!model.is_obsolete && model.replaced_by_model_id && (
-                        <div className="text-xs text-orange-400/70">
-                          Reemplazado por: {models.find(m => m.id === model.replaced_by_model_id)?.display_name || `ID ${model.replaced_by_model_id}`}
-                        </div>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-mono text-sm text-muted-foreground">
-                    {model.model_id}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-1 flex-wrap">
-                      {!!model.supports_images && (
-                        <span title="Entrada de Imágenes" className="p-1 rounded bg-blue-500/20">
-                          <Image className="h-3 w-3 text-blue-400" />
-                        </span>
-                      )}
-                      {!!model.supports_audio && (
-                        <span title="Audio" className="p-1 rounded bg-green-500/20">
-                          <AudioLines className="h-3 w-3 text-green-400" />
-                        </span>
-                      )}
-                      {!!model.supports_video && (
-                        <span title="Entrada de Video" className="p-1 rounded bg-purple-500/20">
-                          <Video className="h-3 w-3 text-purple-400" />
-                        </span>
-                      )}
-                      {!!model.supports_image_generation && (
-                        <span title="Genera Imágenes" className="p-1 rounded bg-amber-500/20">
-                          <Sparkles className="h-3 w-3 text-amber-400" />
-                        </span>
-                      )}
-                      {!!model.supports_video_generation && (
-                        <span title="Genera Video" className="p-1 rounded bg-pink-500/20">
-                          <Clapperboard className="h-3 w-3 text-pink-400" />
-                        </span>
-                      )}
-                      {!!model.supports_audio_generation && (
-                        <span title="Genera Audio (TTS)" className="p-1 rounded bg-violet-500/20">
-                          <Mic className="h-3 w-3 text-violet-400" />
-                        </span>
-                      )}
-                      {!!model.supports_music_generation && (
-                        <span title="Genera Música" className="p-1 rounded bg-teal-500/20">
-                          <Music className="h-3 w-3 text-teal-400" />
-                        </span>
-                      )}
-                      {!model.supports_music_generation && !model.supports_images && !model.supports_audio && !model.supports_video && !model.supports_image_generation && !model.supports_video_generation && !model.supports_audio_generation && (
-                        <span className="text-xs text-muted-foreground">Solo texto</span>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {model.max_tokens.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    {!!model.is_active && !model.is_obsolete && (
-                      <button
-                        onClick={() => !model.is_default && makeDefault(model)}
-                        title={model.is_default ? "Predeterminado de su tipo" : "Hacer predeterminado"}
-                        aria-pressed={!!model.is_default}
-                        className="rounded p-1 hover:bg-accent"
-                      >
-                        <Star className={`h-4 w-4 ${model.is_default ? "fill-brand text-brand" : "text-muted-foreground/40"}`} />
-                        <span className="sr-only">{model.is_default ? "Predeterminado" : "Hacer predeterminado"}</span>
-                      </button>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <button onClick={() => toggleActive(model)} disabled={!!model.is_obsolete}>
-                      <Badge className={
-                        model.is_obsolete
-                          ? "bg-orange-500/20 text-orange-400"
-                          : model.is_active
-                            ? "bg-green-500/20 text-green-400"
-                            : "bg-red-500/20 text-red-400"
-                      }>
-                        {model.is_obsolete ? "Obsoleto" : model.is_active ? "Activo" : "Inactivo"}
-                      </Badge>
-                    </button>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 hover:bg-accent"
-                        onClick={() => openEditDialog(model)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      {!model.is_obsolete && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 hover:bg-orange-500/10"
-                          onClick={() => openObsoleteDialog(model)}
-                          title="Marcar como obsoleto"
-                        >
-                          <Archive className="h-4 w-4 text-orange-400" />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 hover:bg-red-500/10"
-                        onClick={() => openDeleteDialog(model)}
-                      >
-                        <Trash2 className="h-4 w-4 text-red-400" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+                    </ListRow>
+                  );
+                })}
+              </ul>
+            </Section>
+          );
+        })}
       </div>
 
-      {/* Dialog para crear/editar */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
+      <Dialog open={!!form} onOpenChange={(open) => !open && setForm(null)}>
+        <DialogContent className={dialogClass}>
           <DialogHeader>
-            <DialogTitle>
-              {editingModel ? "Editar Modelo" : "Nuevo Modelo"}
-            </DialogTitle>
-            <DialogDescription>
-              {editingModel
-                ? "Modifica los datos del modelo"
-                : "Configura un nuevo modelo de IA"}
-            </DialogDescription>
+            <DialogTitle>{form?.model ? "Editar modelo" : "Agregar modelo"}</DialogTitle>
+            <DialogDescription className="sr-only">Datos del modelo</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSubmit}>
-            <div className="space-y-4 py-4">
-              {error && (
-                <div className="bg-red-500/10 text-red-400 p-3 rounded-lg text-sm border border-red-500/20">
-                  {error}
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Model ID *</label>
-                  <Input
-                    type="text"
-                    placeholder="gemini-3.8-flash"
-                    value={formData.model_id}
-                    onChange={(e) =>
-                      setFormData({ ...formData, model_id: e.target.value })
-                    }
-                    required
-                    className="bg-muted border-border/50 font-mono text-sm"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Nombre *</label>
-                  <Input
-                    type="text"
-                    placeholder="Nano Banana Pro"
-                    value={formData.display_name}
-                    onChange={(e) =>
-                      setFormData({ ...formData, display_name: e.target.value })
-                    }
-                    required
-                    className="bg-muted border-border/50"
-                  />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Descripción</label>
-                <textarea
-                  placeholder="Descripción del modelo (opcional)"
-                  value={formData.description}
-                  onChange={(e) =>
-                    setFormData({ ...formData, description: e.target.value })
-                  }
-                  rows={2}
-                  className="w-full bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm resize-none"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Max Output Tokens</label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={formData.max_tokens}
-                  onChange={(e) =>
-                    setFormData({ ...formData, max_tokens: parseInt(e.target.value) || 8192 })
-                  }
-                  className="bg-muted border-border/50"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Entrada (Input)</label>
-                <div className="flex gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_images}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_images: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Image className="h-4 w-4 text-blue-400" />
-                    <span className="text-sm">Imágenes</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_audio}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_audio: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <AudioLines className="h-4 w-4 text-green-400" />
-                    <span className="text-sm">Audio</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_video}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_video: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Video className="h-4 w-4 text-purple-400" />
-                    <span className="text-sm">Video</span>
-                  </label>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Generación (Output)</label>
-                <div className="flex flex-wrap gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_image_generation}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_image_generation: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Sparkles className="h-4 w-4 text-amber-400" />
-                    <span className="text-sm">Genera Imágenes</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_video_generation}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_video_generation: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Clapperboard className="h-4 w-4 text-pink-400" />
-                    <span className="text-sm">Genera Video</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_audio_generation}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_audio_generation: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Mic className="h-4 w-4 text-violet-400" />
-                    <span className="text-sm">Genera Audio (TTS)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_music_generation}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_music_generation: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Music className="h-4 w-4 text-teal-400" />
-                    <span className="text-sm">Genera Música</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.supports_reference_images}
-                      onChange={(e) =>
-                        setFormData({ ...formData, supports_reference_images: e.target.checked })
-                      }
-                      className="w-4 h-4 rounded accent-primary"
-                    />
-                    <Image className="h-4 w-4 text-cyan-400" />
-                    <span className="text-sm">Ref Images (Video)</span>
-                  </label>
-                </div>
-              </div>
-              <div className="space-y-3 pt-2 border-t border-border/50">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <DollarSign className="h-4 w-4 text-green-400" />
-                  Costos (USD)
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Input por Millón Tokens</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={formData.cost_input_per_million}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_input_per_million: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Output por Millón Tokens</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={formData.cost_output_per_million}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_output_per_million: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Imagen 1K</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={formData.cost_image_1k}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_image_1k: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Imagen 2K</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={formData.cost_image_2k}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_image_2k: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Imagen 4K</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={formData.cost_image_4k}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_image_4k: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Video por Segundo</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={formData.cost_video_per_second}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_video_per_second: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs text-muted-foreground">Audio por Minuto</label>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={formData.cost_audio_per_minute}
-                      onChange={(e) =>
-                        setFormData({ ...formData, cost_audio_per_minute: parseFloat(e.target.value) || 0 })
-                      }
-                      className="bg-muted border-border/50"
-                    />
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={formData.is_active}
-                  onChange={(e) =>
-                    setFormData({ ...formData, is_active: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded accent-primary"
-                />
-                <span className="text-sm">Modelo activo</span>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setIsDialogOpen(false)}
-                className="border-border/50"
-              >
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={saving}>
-                {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {editingModel ? "Guardar" : "Crear"}
-              </Button>
-            </DialogFooter>
-          </form>
+          {form && <ModelForm model={form.model} onSaved={refresh} close={() => setForm(null)} />}
         </DialogContent>
       </Dialog>
-
-      {/* Dialog para marcar como obsoleto */}
-      <Dialog open={isObsoleteDialogOpen} onOpenChange={setIsObsoleteDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
-          <DialogHeader>
-            <DialogTitle>Marcar como Obsoleto</DialogTitle>
-            <DialogDescription>
-              Marcar <strong className="text-foreground">{obsoletingModel?.display_name}</strong> como obsoleto.
-              {obsoletingModel && !!obsoletingModel.is_default && (
-                <span className="block mt-2 text-orange-400">
-                  Es el predeterminado de su tipo. Debes elegir un reemplazo del mismo tipo.
-                </span>
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            {error && (
-              <div className="bg-red-500/10 text-red-400 p-3 rounded-lg text-sm border border-red-500/20">
-                {error}
-              </div>
-            )}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">
-                Modelo de reemplazo {obsoletingModel && !!obsoletingModel.is_default ? "*" : "(opcional)"}
-              </label>
-              <select
-                value={replacementModelId ?? ""}
-                onChange={(e) => setReplacementModelId(e.target.value ? Number(e.target.value) : null)}
-                className="w-full bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm"
-              >
-                <option value="">Sin reemplazo</option>
-                {models
-                  .filter(m => m.id !== obsoletingModel?.id && !m.is_obsolete && m.is_active && m.generation_type === obsoletingModel?.generation_type)
-                  .map(m => (
-                    <option key={m.id} value={m.id}>{m.display_name}</option>
-                  ))
-                }
-              </select>
-              <p className="text-xs text-muted-foreground">
-                Si el obsoleto es el predeterminado, el reemplazo toma su lugar.
-              </p>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsObsoleteDialogOpen(false)}
-              className="border-border/50"
-            >
-              Cancelar
-            </Button>
-            <Button
-              onClick={handleMarkObsolete}
-              disabled={saving || (obsoletingModel != null && !!obsoletingModel.is_default && !replacementModelId)}
-              className="bg-orange-500 hover:bg-orange-600"
-            >
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Marcar Obsoleto
-            </Button>
-          </DialogFooter>
+      <Dialog open={!!retiring} onOpenChange={(open) => !open && setRetiring(null)}>
+        <DialogContent className={dialogClass}>
+          {retiring && <RetireForm model={retiring} models={models} onSaved={refresh} close={() => setRetiring(null)} />}
         </DialogContent>
       </Dialog>
-
-      {/* Dialog para confirmar eliminación */}
-      <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
-          <DialogHeader>
-            <DialogTitle>Eliminar Modelo</DialogTitle>
-            <DialogDescription>
-              ¿Estás seguro de que deseas eliminar{" "}
-              <strong className="text-foreground">{deletingModel?.display_name}</strong>?
-              Esta acción no se puede deshacer.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsDeleteDialogOpen(false)}
-              className="border-border/50"
-            >
-              Cancelar
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={saving}
-              className="bg-red-500 hover:bg-red-600"
-            >
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Eliminar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
     </div>
+  );
+}
+
+function ModelForm({ model, onSaved, close }: { model: Model | null; onSaved: () => Promise<void>; close: () => void }) {
+  const [data, setData] = useState({
+    model_id: model?.model_id ?? "",
+    display_name: model?.display_name ?? "",
+    description: model?.description ?? "",
+    api_backend: model ? (model.api_backend ?? "") : "gemini",
+    max_tokens: String(model?.max_tokens ?? 8192),
+    is_active: model ? !!model.is_active : true,
+  });
+  const [type, setType] = useState<ModelType>(model?.generation_type ?? "image");
+  const [inputs, setInputs] = useState(() => Object.fromEntries(INPUTS.map((i) => [i.key, !!model?.[i.key]])) as Record<InputKey, boolean>);
+  const [costs, setCosts] = useState(() => Object.fromEntries(COSTS.map((c) => [c.key, String(Number(model?.[c.key]) || 0)])) as Record<CostKey, string>);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Los del tipo elegido, más cualquiera que ya tenga un valor guardado.
+  const visibleCosts = COSTS.filter((c) => (c.types as readonly ModelType[]).includes(type) || Number(model?.[c.key]) > 0);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const failed = await send(model ? `/api/models/${model.id}` : "/api/models", model ? "PUT" : "POST", {
+      ...data,
+      api_backend: data.api_backend || null,
+      max_tokens: Number(data.max_tokens),
+      ...inputs,
+      ...Object.fromEntries(COSTS.map((c) => [c.key, Number(costs[c.key]) || 0])),
+      ...(model && type === model.generation_type
+        ? {}
+        : {
+            supports_image_generation: type === "image",
+            supports_video_generation: type === "video",
+            supports_audio_generation: type === "audio",
+            supports_music_generation: type === "music",
+          }),
+    });
+    setError(failed);
+    if (!failed) {
+      await onSaved();
+      close();
+    }
+    setSaving(false);
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-5">
+      <FormError>{error}</FormError>
+      <Field label="Nombre" hint="Como lo ve el equipo al elegir modelo.">
+        <input required maxLength={255} value={data.display_name} onChange={(e) => setData({ ...data, display_name: e.target.value })} className={fieldClass} />
+      </Field>
+      <Field label="Identificador" hint="El nombre exacto que usa el proveedor en su API.">
+        <input required maxLength={255} placeholder="ej: gemini-3.8-flash" value={data.model_id} onChange={(e) => setData({ ...data, model_id: e.target.value.trim() })} className={cn(fieldClass, "font-mono")} />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Qué genera" hint={model?.is_default ? "Es el modelo por defecto: elige otro antes de cambiarlo." : undefined}>
+          <select disabled={!!model?.is_default} value={type} onChange={(e) => setType(e.target.value as ModelType)} className={fieldClass}>
+            {TYPES.map((t) => (
+              <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Proveedor">
+          <select required={!model || !!model.api_backend} value={data.api_backend} onChange={(e) => setData({ ...data, api_backend: e.target.value })} className={fieldClass}>
+            {model && !model.api_backend && <option value="">Sin proveedor</option>}
+            {Object.entries(PROVIDERS).map(([id, label]) => (
+              <option key={id} value={id}>{label}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <Field label="Descripción (opcional)">
+        <textarea rows={2} maxLength={1000} value={data.description} onChange={(e) => setData({ ...data, description: e.target.value })} className={cn(fieldClass, "h-auto resize-none py-2.5")} />
+      </Field>
+      <fieldset>
+        <legend className="text-sm font-semibold">Qué puede recibir además de texto</legend>
+        <div className="mt-1 flex flex-wrap gap-x-6">
+          {INPUTS.map((i) => (
+            <label key={i.key} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={inputs[i.key]} onChange={(e) => setInputs({ ...inputs, [i.key]: e.target.checked })} className="h-4 w-4 accent-primary" />
+              {i.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {data.api_backend === "openrouter" || visibleCosts.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">
+          {data.api_backend === "openrouter" ? "El precio de los modelos de OpenRouter está en el código de la app." : "El precio por canción está en el código de la app."}
+        </p>
+      ) : (
+        <fieldset>
+          <legend className="mb-3 text-sm font-semibold">Precio en dólares</legend>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {visibleCosts.map((c) => (
+              <label key={c.key} className="block space-y-2 text-[13px] text-muted-foreground">
+                <span className="block">{c.label}</span>
+                <input type="number" min={0} step="any" required value={costs[c.key]} onChange={(e) => setCosts({ ...costs, [c.key]: e.target.value })} className={cn(fieldClass, "text-foreground")} />
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {type === "text" && (
+        <Field label="Largo máximo de la respuesta, en tokens">
+          <input type="number" min={1} max={1000000} step={1} required value={data.max_tokens} onChange={(e) => setData({ ...data, max_tokens: e.target.value })} className={fieldClass} />
+        </Field>
+      )}
+      {!model && <SwitchRow label="Disponible desde ya" hint="Aparece en todos los proyectos al guardar" checked={data.is_active} onChange={(is_active) => setData({ ...data, is_active })} />}
+      <DialogFooter>
+        <QuietButton type="button" onClick={close}>Cancelar</QuietButton>
+        <BrandButton type="submit" disabled={saving}>
+          {saving && <Loader2 className="animate-spin" aria-hidden />}
+          {model ? "Guardar" : "Agregar modelo"}
+        </BrandButton>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function RetireForm({ model, models, onSaved, close }: { model: Model; models: Model[]; onSaved: () => Promise<void>; close: () => void }) {
+  const [replacement, setReplacement] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const options = models.filter((m) => m.id !== model.id && statusOf(m) === "disponibles" && m.generation_type === model.generation_type);
+  return (
+    <form
+      className="space-y-5"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setSaving(true);
+        const failed = await send(`/api/models/${model.id}/obsolete`, "POST", { replacement_model_id: replacement ? Number(replacement) : null });
+        setError(failed);
+        if (!failed) {
+          await onSaved();
+          close();
+        }
+        setSaving(false);
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>¿Retirar {model.display_name}?</DialogTitle>
+        <DialogDescription>Nadie podrá elegirlo y no se puede volver a activar desde acá. Lo que ya se generó con él se conserva.</DialogDescription>
+      </DialogHeader>
+      <FormError>{error}</FormError>
+      <Field label={model.is_default ? "Reemplazo" : "Reemplazo (opcional)"} hint={model.is_default ? "Es el modelo por defecto: el reemplazo toma su lugar." : undefined}>
+        <select required={!!model.is_default} value={replacement} onChange={(e) => setReplacement(e.target.value)} className={fieldClass}>
+          <option value="">{model.is_default ? "Elige un modelo" : "Sin reemplazo"}</option>
+          {options.map((m) => (
+            <option key={m.id} value={m.id}>{m.display_name}</option>
+          ))}
+        </select>
+      </Field>
+      <DialogFooter>
+        <QuietButton type="button" onClick={close}>Cancelar</QuietButton>
+        <BrandButton type="submit" disabled={saving}>
+          {saving && <Loader2 className="animate-spin" aria-hidden />}
+          Retirar modelo
+        </BrandButton>
+      </DialogFooter>
+    </form>
   );
 }
