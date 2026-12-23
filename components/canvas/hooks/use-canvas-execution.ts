@@ -123,9 +123,11 @@ export function useCanvasExecution({
   );
 
   /**
-   * Execute all nodes in topological order using a shared mutable snapshot.
+   * Ejecuta el canvas completo en orden: "pending" solo lo que no tiene
+   * resultado, "all" vuelve a generar todo. Si algo falla, lo que depende de
+   * eso no se genera (evita gastar con entradas incompletas).
    */
-  const executeAll = useCallback(async () => {
+  const executeAll = useCallback(async (mode: "pending" | "all") => {
     const levels = topologicalSort(nodes, edges);
     if (!levels) {
       alert("Se detectó un ciclo en el grafo. Elimina conexiones circulares.");
@@ -141,7 +143,13 @@ export function useCanvasExecution({
     const liveNodes = nodes.map((n) => ({ ...n, data: { ...n.data } }));
     await refreshLinked(liveNodes);
 
-    // Reset all AI nodes to idle (history is preserved, new outputs appended on completion)
+    const toRun = new Set(
+      liveNodes
+        .filter((n) => AI_NODE_TYPES.has(n.type!) && (mode === "all" || (n.data as CanvasNodeData).status !== "completed"))
+        .map((n) => n.id),
+    );
+
+    // Los que se van a generar parten en cero (el historial se conserva).
     const resetData: Partial<CanvasNodeData> = {
       status: "idle",
       outputUrl: undefined,
@@ -150,13 +158,13 @@ export function useCanvasExecution({
       errorMessage: undefined,
     };
     for (const liveNode of liveNodes) {
-      if (AI_NODE_TYPES.has(liveNode.type!)) {
+      if (toRun.has(liveNode.id)) {
         liveNode.data = { ...liveNode.data, ...resetData };
         updateNodeStatus(setNodes, liveNode.id, resetData);
       }
     }
 
-    const total = liveNodes.filter((n) => AI_NODE_TYPES.has(n.type!)).length;
+    const total = toRun.size;
 
     try {
       for (const level of levels) {
@@ -168,8 +176,7 @@ export function useCanvasExecution({
           const liveNode = liveNodes.find((n) => n.id === nodeId);
           if (!liveNode) continue;
 
-          // Skip non-AI nodes (static nodes don't need execution)
-          if (!AI_NODE_TYPES.has(liveNode.type!)) continue;
+          if (!toRun.has(nodeId)) continue;
 
           setExecutionProgress({
             nodeId,
@@ -177,7 +184,7 @@ export function useCanvasExecution({
             message: `Ejecutando ${completed + 1}/${total}...`,
           });
 
-          await runNode(nodeId, liveNodes, true);
+          await runNode(nodeId, liveNodes, false);
           completed++;
         }
       }

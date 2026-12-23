@@ -42,7 +42,9 @@ import { ParamsNodeComponent } from "./nodes/params-node";
 import { ScriptNodeComponent } from "./nodes/script-node";
 import { SceneNodeComponent } from "./nodes/scene-node";
 import { ParamsSceneNodeComponent } from "./nodes/params-scene-node";
-import { CanvasToolbar } from "./canvas-toolbar";
+import { freeSpot } from "./lib/free-spot";
+import { AI_NODE_TYPES } from "./lib/execution-core";
+import { CanvasDock, CanvasStatus, CanvasToolbar } from "./canvas-toolbar";
 import { NodeConfigPanel } from "./panels/node-config-panel";
 import { PracticanteConfigPanel } from "./panels/practicante-config-panel";
 import { ScriptConfigPanel } from "./panels/script-config-panel";
@@ -180,7 +182,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
   // Undo/redo
   const { takeSnapshot, undo, redo } = useUndoRedo(nodes, edges, setNodes, setEdges);
 
-  const { screenToFlowPosition, fitView, getViewport } = useReactFlow();
+  const { screenToFlowPosition, flowToScreenPosition, fitView, getViewport } = useReactFlow();
 
   // Ajuste al arrastrar: guías inteligentes (bordes/centros de otros nodos) y
   // cuadrícula. Alt mientras se arrastra = movimiento libre.
@@ -1204,7 +1206,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
   const syncLinkedRef = useRef<(list: Node[]) => Promise<Map<string, Record<string, unknown>>>>(async () => new Map());
   const syncLinkedNodes = useCallback((list: Node[]) => syncLinkedRef.current(list), []);
 
-  const { executeNode, executeFromRoot, isExecuting } = useCanvasExecution({
+  const { executeNode, executeAll, executeFromRoot, isExecuting, executionProgress } = useCanvasExecution({
     conversationId: realConversationId,
     nodes,
     edges,
@@ -1213,9 +1215,14 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
     syncLinkedNodes,
   });
 
+  const runnable = useMemo(() => {
+    const ai = nodes.filter((n) => AI_NODE_TYPES.has(n.type!));
+    return { total: ai.length, pending: ai.filter((n) => (n.data as CanvasNodeData).status !== "completed").length };
+  }, [nodes]);
+
   // Nodos raíz (sin edges entrantes) cuya clausura de descendientes contiene al
   // menos un nodo IA ejecutable. Cada uno muestra su propio botón "RUN ALL" que
-  // corre SOLO su flujo. Reemplaza al "Run All" global del toolbar.
+  // corre SOLO su flujo.
   const flowRoots = useMemo(() => {
     const aiNodeTypes = new Set(["text", "text-practicante", "image", "video"]);
     const hasIncoming = new Set(edges.map((e) => e.target));
@@ -1300,23 +1307,32 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
       takeSnapshot();
       const id = newCanvasNodeId();
       const data = getDefaultNodeData(type);
-      // Convert toolbar area (screen coords) to flow coords
-      const flowPos = screenToFlowPosition({ x: 120, y: 120 });
+      // Cerca del centro de lo que se está viendo, sin tapar otros nodos.
+      const view = canvasContainerRef.current?.querySelector(".react-flow")?.getBoundingClientRect();
+      const center = screenToFlowPosition({
+        x: (view?.left ?? 0) + (view?.width ?? window.innerWidth) / 2,
+        y: (view?.top ?? 0) + (view?.height ?? window.innerHeight) / 2,
+      });
+      const position = freeSpot(center, { width: 300, height: 260 }, nodes.map((n) => ({
+        ...n.position, width: n.measured?.width ?? 300, height: n.measured?.height ?? 300,
+      })));
       const newNode: Node<CanvasNodeData> = {
         id,
         type,
-        position: {
-          x: flowPos.x + Math.random() * 40,
-          y: flowPos.y + Math.random() * 40,
-        },
+        position,
         data,
       };
       setNodes((nds) => [...nds, newNode]);
       setSelectedNodeId(id);
+      // Si el espacio libre quedó fuera de la pantalla, mostrarlo.
+      const at = flowToScreenPosition(position);
+      if (view && (at.x < view.left || at.y < view.top || at.x + 200 > view.right || at.y + 150 > view.bottom)) {
+        setTimeout(() => fitView({ nodes: [{ id }], padding: 0.6, duration: 400, maxZoom: 1 }), 50);
+      }
       persist.saveNode(newNode);
       collab.emitNodeAdd(newNode as unknown as Record<string, unknown>);
     },
-    [setNodes, ensureConversation, takeSnapshot, screenToFlowPosition, persist, collab.emitNodeAdd]
+    [nodes, setNodes, ensureConversation, takeSnapshot, screenToFlowPosition, flowToScreenPosition, fitView, persist, collab.emitNodeAdd]
   );
 
   // "Vincular de otro canvas": crea un nodo vinculado (solo lectura) con la
@@ -1435,7 +1451,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
 
   // Videos del canvas (propios y vinculados), para el botón "Videos".
   const videoCount = useMemo(
-    () => nodes.filter((n) => n.type === "video" || (n.type === "linked" && (n.data as LinkedNodeData).linkSnapshot?.kind === "video")).length,
+    () => nodes.filter((n) => (n.type === "video" && !!(n.data as { outputUrl?: string }).outputUrl) || (n.type === "linked" && (n.data as LinkedNodeData).linkSnapshot?.kind === "video")).length,
     [nodes],
   );
 
@@ -2256,17 +2272,30 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
                 onClick={() => executeFromRoot(root.id)}
                 disabled={isExecuting}
                 title="Ejecutar solo este flujo (este nodo y todo lo que depende de él)"
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary text-primary-foreground text-xs font-medium shadow-lg hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-brand text-brand-foreground text-xs font-bold shadow-lg cursor-pointer hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isExecuting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                RUN ALL
+                Ejecutar flujo
               </button>
             </NodeToolbar>
           ))}
 
           <Panel position="top-left" className="!left-12">
+            <CanvasStatus
+              canEdit={canEdit}
+              editorName={editorName}
+              saveStatus={persist.saveStatus}
+              lastSavedAt={persist.lastSavedAt}
+              staleCount={staleIds.length}
+              onShowStale={showStaleNodes}
+            />
+          </Panel>
+          <Panel position="top-right" className="flex items-center gap-2">
             <CanvasToolbar
-              onAddNode={addNode}
+              onRun={executeAll}
+              runMessage={executionProgress?.message}
+              runnableCount={runnable.total}
+              pendingCount={runnable.pending}
               onClone={cloneCanvas}
               onLockAll={lockAllNodes}
               onReorder={reorderNodes}
@@ -2274,39 +2303,39 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
               onExpandAll={() => setAllCollapsed(false)}
               canCollapseAll={anyExpanded}
               canExpandAll={anyCollapsed}
-              staleCount={staleIds.length}
-              onShowStale={showStaleNodes}
               onSaveTemplate={() => setSaveTemplateOpen(true)}
               onOpenTemplates={() => setTemplatePickerOpen(true)}
-              onOpenLinkPicker={openLinkPicker}
               snapGuides={snapPrefs.guides}
               snapGrid={snapPrefs.grid}
               onSnapChange={setSnapPrefs}
               isExecuting={isExecuting}
               isAllLocked={isAllLocked}
-              saveStatus={persist.saveStatus}
-              lastSavedAt={persist.lastSavedAt}
               nodeCount={nodes.length}
-              canvasMode={canvasMode}
-              onCanvasModeChange={setCanvasMode}
               onOpenHistory={() => setHistoryOpen(true)}
               videoCount={videoCount}
               onOpenVideos={() => { setImagesOpen(false); setVideosOpen(true); }}
               imageCount={imageCount}
               onOpenImages={() => { setVideosOpen(false); setImagesOpen(true); }}
               canEdit={canEdit}
-              editorName={editorName}
             />
-          </Panel>
-          <Panel position="top-right">
             <PresenceBar
               remoteUsers={collab.remoteUsers}
               localUser={collabUser && collab.myColor ? { name: collabUser.name, image: collabUser.image, color: collab.myColor } : undefined}
               isConnected={collab.isConnected}
             />
           </Panel>
+          <Panel position="bottom-center" className="!mx-0 !mb-4 w-full pointer-events-none">
+            <CanvasDock
+              canvasMode={canvasMode}
+              onCanvasModeChange={setCanvasMode}
+              onAddNode={addNode}
+              onOpenLinkPicker={openLinkPicker}
+              isExecuting={isExecuting}
+              canEdit={canEdit}
+            />
+          </Panel>
           {SHOW_AI_BAR && (
-            <Panel position="bottom-center" className="!mb-4">
+            <Panel position="bottom-center" className="!mb-20">
               <CanvasAiBar
                 canEdit={canEdit}
                 selectedCount={aiSelectedIds.length}
@@ -2427,7 +2456,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
 
       {/* Toast de copy/paste de nodos */}
       {copyToast && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50 bg-popover border border-border rounded-lg shadow-xl px-3.5 py-2 text-xs text-foreground pointer-events-none max-w-[90%] text-center">
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-50 bg-popover border border-border rounded-lg shadow-xl px-3.5 py-2 text-xs text-foreground pointer-events-none max-w-[90%] text-center">
           {copyToast}
         </div>
       )}

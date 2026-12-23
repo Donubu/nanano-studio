@@ -1,12 +1,34 @@
 "use client";
 
+// Controles del canvas en dos lugares: arriba el estado, los resultados y un
+// menú con lo ocasional (CanvasToolbar); abajo, agregar nodos (CanvasDock).
+
 import { useEffect, useState } from "react";
-import { ImageIcon, Video, MessageSquare, Plus, Check, Loader2, AlertCircle, Save, Zap, StickyNote, ImagePlus, Images, Type, Copy, Lock, Unlock, Settings, Bot, Sparkles, Palette, LayoutGrid, Hand, MousePointer2, History, Eye, BookmarkPlus, LayoutTemplate, UserRound, Link2, Magnet, Grid3x3, ChevronsDownUp, ChevronsUpDown, AlertTriangle, Film } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import {
+  AlertCircle, AlertTriangle, BookmarkPlus, Bot, Check, ChevronsDownUp, ChevronsUpDown, Copy, Eye, Film, Hand,
+  History, ImageIcon, ImagePlus, Images, LayoutGrid, LayoutTemplate, Link2, Loader2, Lock, MessageSquare,
+  MoreHorizontal, MousePointer2, Palette, Play, Plus, Save, Settings, Sparkles, StickyNote, Type, Unlock, UserRound, Video,
+} from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import type { CanvasNodeType } from "./lib/canvas-types";
 
+type Icon = typeof MessageSquare;
+
 interface CanvasToolbarProps {
-  onAddNode: (type: CanvasNodeType) => void;
+  // Ejecutar el canvas: solo lo que falta o todo de nuevo.
+  onRun: (mode: "pending" | "all") => void;
+  runMessage?: string;
+  runnableCount: number;
+  pendingCount: number;
   onClone: () => void;
   onLockAll: () => void;
   onReorder: () => void;
@@ -20,7 +42,6 @@ interface CanvasToolbarProps {
   onShowStale?: () => void;
   onSaveTemplate: () => void;
   onOpenTemplates: () => void;
-  onOpenLinkPicker: () => void;
   // Ajuste al arrastrar: guías inteligentes y cuadrícula.
   snapGuides: boolean;
   snapGrid: boolean;
@@ -30,388 +51,254 @@ interface CanvasToolbarProps {
   saveStatus?: "idle" | "saving" | "saved" | "error";
   lastSavedAt?: number | null;
   nodeCount: number;
-  canvasMode: "pan" | "select";
-  onCanvasModeChange: (mode: "pan" | "select") => void;
   onOpenHistory: () => void;
   // Panel con los links y descargas de los videos del canvas (si tiene).
   videoCount?: number;
-  onOpenVideos?: () => void;
+  onOpenVideos: () => void;
   // Catálogo de las imágenes del canvas, propias y vinculadas (si tiene).
   imageCount?: number;
-  onOpenImages?: () => void;
-  // Lock de edición: si false, el usuario está en solo-ver y se ocultan todas
-  // las herramientas de escritura, mostrando un badge con quién edita.
+  onOpenImages: () => void;
+  // Lock de edición: si false, el usuario está en solo-ver y no se muestran
+  // herramientas de escritura, sino quién edita.
   canEdit: boolean;
   editorName?: string | null;
 }
 
-const nodeOptions: { type: CanvasNodeType; icon: typeof MessageSquare; label: string; isAI: boolean }[] = [
-  { type: "text", icon: MessageSquare, label: "Texto", isAI: true },
-  { type: "text-practicante", icon: Bot, label: "Practicante", isAI: true },
-  { type: "script", icon: Sparkles, label: "Guión", isAI: true },
-  { type: "character", icon: UserRound, label: "Personaje", isAI: false },
-  { type: "image", icon: ImageIcon, label: "Imagen", isAI: true },
-  { type: "video", icon: Video, label: "Video", isAI: true },
-  { type: "note", icon: StickyNote, label: "Nota", isAI: false },
-  { type: "static-text", icon: Type, label: "Texto", isAI: false },
-  { type: "static-image", icon: ImagePlus, label: "Imagen estática", isAI: false },
-  { type: "static-image-group", icon: Images, label: "Galería", isAI: false },
-];
+const topButton =
+  "inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-3.5 text-sm font-semibold shadow-lg transition-colors hover:bg-muted";
+const item = "min-h-10 cursor-pointer gap-3 rounded-xl px-3";
 
-const paramsOptions: { type: CanvasNodeType; icon: typeof MessageSquare; label: string }[] = [
-  { type: "params-text", icon: MessageSquare, label: "Params Texto" },
-  { type: "params-image", icon: ImageIcon, label: "Params Imagen" },
-  { type: "params-video", icon: Video, label: "Params Video" },
-  { type: "params-scene", icon: Palette, label: "Params Escena" },
-];
-
-export function CanvasToolbar({
-  onAddNode,
-  onClone,
-  onLockAll,
-  onReorder,
-  onCollapseAll,
-  onExpandAll,
-  canCollapseAll,
-  canExpandAll,
-  staleCount = 0,
-  onShowStale,
-  onSaveTemplate,
-  onOpenTemplates,
-  onOpenLinkPicker,
-  snapGuides,
-  snapGrid,
-  onSnapChange,
-  isExecuting,
-  isAllLocked,
-  saveStatus = "idle",
-  lastSavedAt = null,
-  nodeCount,
-  canvasMode,
-  onCanvasModeChange,
-  onOpenHistory,
-  videoCount = 0,
-  onOpenVideos,
-  imageCount = 0,
-  onOpenImages,
-  canEdit,
-  editorName,
-}: CanvasToolbarProps) {
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-
+/** Izquierda: guardado o quién edita, y lo que quedó desactualizado. */
+export function CanvasStatus({ canEdit, editorName, saveStatus = "idle", lastSavedAt = null, staleCount = 0, onShowStale }: Pick<
+  CanvasToolbarProps, "canEdit" | "editorName" | "saveStatus" | "lastSavedAt" | "staleCount" | "onShowStale"
+>) {
   return (
-    <div className="flex flex-col items-start gap-1.5">
-      {/* Dos filas: en una sola no caben todas las herramientas. La primera
-          va encima (relative z-10): el menú "+ Nodo" queda dentro de una barra
-          con backdrop-blur (su propio contexto de apilamiento) y sin esto la
-          segunda fila lo tapaba. */}
-      <div className="relative z-10 flex flex-wrap items-center gap-1.5">
-        {/* Mode toggle: Pan vs Select */}
-        <div className="flex items-center gap-0.5 bg-background/90 backdrop-blur-sm border border-border rounded-lg p-1 shadow-lg">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onCanvasModeChange("pan")}
-            className={`h-7 w-7 p-0 ${canvasMode === "pan" ? "bg-accent text-foreground" : "text-muted-foreground"}`}
-            title="Mover canvas (H)"
-          >
-            <Hand className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onCanvasModeChange("select")}
-            className={`h-7 w-7 p-0 ${canvasMode === "select" ? "bg-accent text-foreground" : "text-muted-foreground"}`}
-            title="Seleccionar con rectángulo (V)"
-          >
-            <MousePointer2 className="h-3.5 w-3.5" />
-          </Button>
-          {canEdit && (
-            <>
-              <div className="w-px h-5 bg-border mx-0.5" />
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onSnapChange({ guides: !snapGuides })}
-                className={`h-7 w-7 p-0 ${snapGuides ? "bg-accent text-foreground" : "text-muted-foreground"}`}
-                title={`Guías inteligentes: ${snapGuides ? "activadas" : "desactivadas"} (alinea con otros nodos; mantén Alt para mover libre)`}
-              >
-                <Magnet className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onSnapChange({ grid: !snapGrid })}
-                className={`h-7 w-7 p-0 ${snapGrid ? "bg-accent text-foreground" : "text-muted-foreground"}`}
-                title={`Ajustar a la cuadrícula: ${snapGrid ? "activado" : "desactivado"}`}
-              >
-                <Grid3x3 className="h-3.5 w-3.5" />
-              </Button>
-            </>
-          )}
+    <div className="flex flex-wrap items-center gap-2">
+      {canEdit ? (
+        <SaveStatus saveStatus={saveStatus} lastSavedAt={lastSavedAt} />
+      ) : (
+        <div className="flex h-10 items-center gap-1.5 rounded-xl bg-card px-3 text-xs text-amber-700 shadow-lg dark:text-amber-400">
+          <Eye className="h-4 w-4" aria-hidden />
+          <span className="font-semibold">Solo lectura</span>
+          {editorName && <span className="text-muted-foreground">Edita {editorName}</span>}
         </div>
+      )}
+      {canEdit && staleCount > 0 && onShowStale && (
+        <button
+          type="button"
+          onClick={onShowStale}
+          className={cn(topButton, "text-amber-700 dark:text-amber-300")}
+          title="Generaciones hechas con una versión anterior de un Personaje o Escena vinculada. Clic para seleccionarlas y verlas."
+        >
+          <AlertTriangle className="h-4 w-4" aria-hidden />
+          {staleCount} {staleCount === 1 ? "desactualizado" : "desactualizados"}
+        </button>
+      )}
+    </div>
+  );
+}
 
-        {/* Solo-lectura: badge con quién está editando. No hay herramientas de escritura. */}
-        {!canEdit && (
-          <div className="flex items-center gap-1.5 bg-background/90 backdrop-blur-sm border border-amber-500/40 rounded-lg px-2.5 py-1.5 shadow-lg text-xs text-amber-500">
-            <Eye className="h-3.5 w-3.5" />
-            <span className="font-medium">Solo lectura</span>
-            {editorName && (
-              <span className="text-muted-foreground">· edita {editorName}</span>
-            )}
-          </div>
-        )}
+/** Derecha: resultados y menú con lo que se usa de vez en cuando. */
+export function CanvasToolbar({
+  onRun, runMessage, runnableCount, pendingCount,
+  onClone, onLockAll, onReorder, onCollapseAll, onExpandAll, canCollapseAll, canExpandAll,
+  onSaveTemplate, onOpenTemplates, snapGuides, snapGrid, onSnapChange, isExecuting, isAllLocked,
+  nodeCount, onOpenHistory, videoCount = 0, onOpenVideos, imageCount = 0, onOpenImages, canEdit,
+}: Omit<CanvasToolbarProps, "editorName" | "saveStatus" | "lastSavedAt" | "staleCount" | "onShowStale">) {
+  const empty = nodeCount === 0;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {imageCount > 0 && (
+        <button type="button" onClick={onOpenImages} className={topButton} title="Ver, copiar links y descargar las imágenes de este canvas (también las vinculadas)">
+          <Images className="h-4 w-4" aria-hidden /> Imágenes ({imageCount})
+        </button>
+      )}
+      {videoCount > 0 && (
+        <button type="button" onClick={onOpenVideos} className={topButton} title="Ver, copiar links y descargar los videos de este canvas">
+          <Film className="h-4 w-4" aria-hidden /> Videos ({videoCount})
+        </button>
+      )}
+      {canEdit && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label="Más opciones del canvas" title="Más opciones del canvas" className={cn(topButton, "w-10 justify-center px-0")}>
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64 rounded-2xl p-2">
+            <DropdownMenuItem className={item} onSelect={onReorder} disabled={isExecuting || empty}>
+              <LayoutGrid className="h-4 w-4" /> Reordenar
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onCollapseAll} disabled={!canCollapseAll}>
+              <ChevronsDownUp className="h-4 w-4" /> Colapsar todos
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onExpandAll} disabled={!canExpandAll}>
+              <ChevronsUpDown className="h-4 w-4" /> Expandir todos
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onLockAll} disabled={empty}>
+              {isAllLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              {isAllLocked ? "Desbloquear todos" : "Bloquear todos"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {/* Alt mientras se arrastra = movimiento libre. */}
+            <DropdownMenuCheckboxItem className="min-h-10 cursor-pointer rounded-xl" checked={snapGuides} onCheckedChange={(guides) => onSnapChange({ guides })} onSelect={(e) => e.preventDefault()} title="Alinea con otros nodos al arrastrar; mantén Alt para mover libre">
+              Guías al arrastrar
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem className="min-h-10 cursor-pointer rounded-xl" checked={snapGrid} onCheckedChange={(grid) => onSnapChange({ grid })} onSelect={(e) => e.preventDefault()}>
+              Ajustar a la cuadrícula
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className={item} onSelect={onOpenTemplates} disabled={isExecuting}>
+              <LayoutTemplate className="h-4 w-4" /> Insertar template
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onSaveTemplate} disabled={isExecuting || empty}>
+              <BookmarkPlus className="h-4 w-4" /> Guardar como template
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onClone} disabled={isExecuting || empty}>
+              <Copy className="h-4 w-4" /> Clonar canvas
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={onOpenHistory}>
+              <History className="h-4 w-4" /> Historial y papelera
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {canEdit && runnableCount > 0 && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={isExecuting}
+              className={cn(topButton, "bg-brand font-bold text-brand-foreground hover:bg-brand hover:opacity-90 disabled:cursor-default disabled:opacity-80")}
+            >
+              {isExecuting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
+              {isExecuting ? runMessage ?? "Ejecutando..." : "Ejecutar"}
+            </button>
+          </DropdownMenuTrigger>
+          {/* Dos pasos a propósito: generar gasta créditos. */}
+          <DropdownMenuContent align="end" className="w-72 rounded-2xl p-2">
+            <DropdownMenuItem className={item} disabled={pendingCount === 0} onSelect={() => onRun("pending")}>
+              Solo lo que falta ({pendingCount})
+            </DropdownMenuItem>
+            <DropdownMenuItem className={item} onSelect={() => onRun("all")}>
+              Generar todo de nuevo ({runnableCount})
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
 
-        {/* Primary toolbar: Node, Save — solo para el editor */}
+// Lo que más se usa va a la vista; el resto, en "Más".
+const DOCK_NODES: { type: CanvasNodeType; icon: Icon; label: string; title: string }[] = [
+  { type: "image", icon: ImageIcon, label: "Imagen", title: "Generar una imagen" },
+  { type: "video", icon: Video, label: "Video", title: "Generar un video" },
+  { type: "static-text", icon: Type, label: "Texto", title: "Texto escrito por ti, para usar como prompt" },
+  { type: "static-image-group", icon: Images, label: "Galería", title: "Fotos subidas, para usar como referencia" },
+  { type: "character", icon: UserRound, label: "Personaje", title: "Personaje con sus etapas" },
+  { type: "script", icon: Sparkles, label: "Guión", title: "Guión que se separa en escenas" },
+];
+
+const MORE_NODES: { label: string; nodes: { type: CanvasNodeType; icon: Icon; label: string }[] }[] = [
+  {
+    label: "Con IA",
+    nodes: [
+      { type: "text", icon: MessageSquare, label: "Texto con IA" },
+      { type: "text-practicante", icon: Bot, label: "Practicante" },
+    ],
+  },
+  {
+    label: "Material",
+    nodes: [
+      { type: "static-image", icon: ImagePlus, label: "Imagen estática" },
+      { type: "note", icon: StickyNote, label: "Nota" },
+    ],
+  },
+  {
+    label: "Parámetros compartidos",
+    nodes: [
+      { type: "params-image", icon: Settings, label: "Params Imagen" },
+      { type: "params-video", icon: Settings, label: "Params Video" },
+      { type: "params-text", icon: Settings, label: "Params Texto" },
+      { type: "params-scene", icon: Palette, label: "Params Escena" },
+    ],
+  },
+];
+
+const dockButton =
+  "inline-flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40";
+// Con el canvas angosto (panel lateral abierto) quedan solo los íconos.
+const dockLabel = "hidden @4xl:inline";
+
+/** Abajo al centro: mover o seleccionar, y agregar nodos. */
+export function CanvasDock({ canvasMode, onCanvasModeChange, onAddNode, onOpenLinkPicker, isExecuting, canEdit }: {
+  canvasMode: "pan" | "select";
+  onCanvasModeChange: (mode: "pan" | "select") => void;
+  onAddNode: (type: CanvasNodeType) => void;
+  onOpenLinkPicker: () => void;
+  isExecuting: boolean;
+  canEdit: boolean;
+}) {
+  const modes = [
+    { id: "pan", icon: Hand, label: "Mover canvas (H)" },
+    { id: "select", icon: MousePointer2, label: "Seleccionar con rectángulo (V)" },
+  ] as const;
+  return (
+    <div className="@container pointer-events-none flex w-full justify-center px-14">
+      <div role="toolbar" aria-label="Herramientas del canvas" className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-[20px] bg-card p-1.5 shadow-xl">
+        {modes.map(({ id, icon: ModeIcon, label }) => (
+          <button
+            key={id}
+            type="button"
+            aria-label={label}
+            aria-pressed={canvasMode === id}
+            title={label}
+            onClick={() => onCanvasModeChange(id)}
+            className={cn(dockButton, "px-0", canvasMode === id && "bg-foreground text-background hover:bg-foreground")}
+          >
+            <ModeIcon className="h-[18px] w-[18px]" aria-hidden />
+          </button>
+        ))}
         {canEdit && (
-        <div className="flex items-center gap-2 bg-background/90 backdrop-blur-sm border border-border rounded-lg p-1.5 shadow-lg">
-          {/* Add Node */}
-          <div className="relative">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setAddMenuOpen(!addMenuOpen)}
-              className="gap-1.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Nodo
-            </Button>
-            {addMenuOpen && (
-              <div className="absolute top-full left-0 mt-1 bg-popover border border-border rounded-lg shadow-lg p-1 min-w-[190px] z-50">
-                <div className="px-3 py-1 text-[10px] text-muted-foreground uppercase tracking-wider">Generación</div>
-                {nodeOptions.filter(o => o.isAI).map(({ type, icon: Icon, label }) => (
-                  <button
-                    key={type}
-                    onClick={() => { onAddNode(type); setAddMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full px-3 py-1.5 text-sm rounded-md hover:bg-accent transition-colors"
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                    <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1 py-0.5 rounded bg-primary/10 text-primary ml-auto"><Zap className="h-2.5 w-2.5" />IA</span>
-                  </button>
+          <>
+            <div className="mx-1 h-6 w-px bg-border" />
+            {DOCK_NODES.map(({ type, icon: NodeIcon, label, title }) => (
+              <button key={type} type="button" aria-label={`Agregar ${label}`} title={title} onClick={() => onAddNode(type)} className={dockButton}>
+                <NodeIcon className="h-[18px] w-[18px]" aria-hidden /> <span className={dockLabel}>{label}</span>
+              </button>
+            ))}
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="Más nodos" title="Más nodos" className={dockButton}>
+                  <Plus className="h-[18px] w-[18px]" aria-hidden /> <span className={dockLabel}>Más</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="center" sideOffset={12} className="w-60 rounded-2xl p-2">
+                {MORE_NODES.map((group) => (
+                  <div key={group.label}>
+                    <DropdownMenuLabel className="px-3 pt-2 text-xs font-semibold text-muted-foreground">{group.label}</DropdownMenuLabel>
+                    {group.nodes.map(({ type, icon: NodeIcon, label }) => (
+                      <DropdownMenuItem key={type} className={item} onSelect={() => onAddNode(type)}>
+                        <NodeIcon className="h-4 w-4" /> {label}
+                      </DropdownMenuItem>
+                    ))}
+                  </div>
                 ))}
-                <div className="my-1 border-t border-border/50" />
-                <div className="px-3 py-1 text-[10px] text-muted-foreground uppercase tracking-wider">Estático</div>
-                {nodeOptions.filter(o => !o.isAI).map(({ type, icon: Icon, label }) => (
-                  <button
-                    key={type}
-                    onClick={() => { onAddNode(type); setAddMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full px-3 py-1.5 text-sm rounded-md hover:bg-accent transition-colors"
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                  </button>
-                ))}
-                <div className="my-1 border-t border-border/50" />
-                <div className="px-3 py-1 text-[10px] text-muted-foreground uppercase tracking-wider">Parámetros</div>
-                {paramsOptions.map(({ type, icon: Icon, label }) => (
-                  <button
-                    key={type}
-                    onClick={() => { onAddNode(type); setAddMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full px-3 py-1.5 text-sm rounded-md hover:bg-accent transition-colors whitespace-nowrap"
-                  >
-                    <Settings className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="w-px h-5 bg-border" />
-
-          {/* Save status */}
-          <SaveStatus saveStatus={saveStatus} lastSavedAt={lastSavedAt} />
-        </div>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {!canEdit && ((videoCount > 0 && onOpenVideos) || (imageCount > 0 && onOpenImages)) && (
-          <div className="flex items-center bg-background/90 backdrop-blur-sm border border-border rounded-lg p-1 shadow-lg">
-    {videoCount > 0 && onOpenVideos && (
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onOpenVideos}
-        className="gap-1.5 text-xs"
-        title="Links y descargas de los videos de este canvas"
-      >
-        <Film className="h-3.5 w-3.5" />
-        Videos ({videoCount})
-      </Button>
-    )}
-    {imageCount > 0 && onOpenImages && (
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onOpenImages}
-        className="gap-1.5 text-xs"
-        title="Catálogo, links y descargas de las imágenes de este canvas (también las vinculadas)"
-      >
-        <Images className="h-3.5 w-3.5" />
-        Imágenes ({imageCount})
-      </Button>
-    )}
-          </div>
-        )}
-
-        {/* Secondary toolbar: Reorder, Clone, Lock All — solo para el editor */}
-        {canEdit && (
-        <div className="flex items-center gap-1 bg-background/90 backdrop-blur-sm border border-border rounded-lg p-1.5 shadow-lg">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onReorder}
-            disabled={isExecuting || nodeCount === 0}
-            className="gap-1.5 text-xs"
-            title="Reordenar todos los nodos en columnas según sus dependencias"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            Reordenar
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onCollapseAll}
-            disabled={!canCollapseAll}
-            className="gap-1.5 text-xs"
-            title="Colapsar todos los nodos (solo el título). Cada nodo también tiene su propio botón."
-          >
-            <ChevronsDownUp className="h-3.5 w-3.5" />
-            Colapsar todos
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onExpandAll}
-            disabled={!canExpandAll}
-            className="gap-1.5 text-xs"
-            title="Expandir todos los nodos"
-          >
-            <ChevronsUpDown className="h-3.5 w-3.5" />
-            Expandir todos
-          </Button>
-
-          {staleCount > 0 && onShowStale && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onShowStale}
-              className="gap-1.5 text-xs text-amber-700 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-300"
-              title="Generaciones hechas con una versión anterior de un Personaje o Escena vinculada. Clic para seleccionarlas y verlas."
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <div className="mx-1 h-6 w-px bg-border" />
+            <button
+              type="button"
+              aria-label="Vincular de otro canvas"
+              title="Traer un Personaje, una Escena, imágenes o videos de otro canvas del proyecto (siguen al original)"
+              disabled={isExecuting}
+              onClick={onOpenLinkPicker}
+              className={dockButton}
             >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              {staleCount} {staleCount === 1 ? "desactualizado" : "desactualizados"}
-            </Button>
-          )}
-
-          <div className="w-px h-5 bg-border" />
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClone}
-            disabled={isExecuting || nodeCount === 0}
-            className="gap-1.5 text-xs"
-            title="Clonar canvas en nueva conversación"
-          >
-            <Copy className="h-3.5 w-3.5" />
-            Clonar
-          </Button>
-
-          <div className="w-px h-5 bg-border" />
-
-          {/* Templates: guardar el canvas actual como template global, e
-              insertar un template como snippet (canvas vacío o con contenido). */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onSaveTemplate}
-            disabled={isExecuting || nodeCount === 0}
-            className="gap-1.5 text-xs"
-            title="Guardar este canvas como template reutilizable"
-          >
-            <BookmarkPlus className="h-3.5 w-3.5" />
-            Template
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenTemplates}
-            disabled={isExecuting}
-            className="gap-1.5 text-xs"
-            title="Insertar un template guardado en este canvas"
-          >
-            <LayoutTemplate className="h-3.5 w-3.5" />
-            Insertar
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenLinkPicker}
-            disabled={isExecuting}
-            className="gap-1.5 text-xs"
-            title="Vincular un Personaje, una Escena, una imagen o videos de otro canvas del proyecto (solo lectura, sigue al original)"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            Vincular
-          </Button>
-
-          <div className="w-px h-5 bg-border" />
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onLockAll}
-            disabled={nodeCount === 0}
-            className={`gap-1.5 text-xs ${isAllLocked ? "text-amber-500" : ""}`}
-            title={isAllLocked ? "Desbloquear todos los nodos" : "Bloquear todos los nodos"}
-          >
-            {isAllLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            {isAllLocked ? "Bloqueado" : "Bloquear"}
-          </Button>
-
-          <div className="w-px h-5 bg-border" />
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onOpenHistory}
-            className="gap-1.5 text-xs"
-            title="Papelera y snapshots del canvas"
-          >
-            <History className="h-3.5 w-3.5" />
-            Historial
-          </Button>
-          {videoCount > 0 && onOpenVideos && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenVideos}
-              className="gap-1.5 text-xs"
-              title="Links y descargas de los videos de este canvas"
-            >
-              <Film className="h-3.5 w-3.5" />
-              Videos ({videoCount})
-            </Button>
-          )}
-          {imageCount > 0 && onOpenImages && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onOpenImages}
-              className="gap-1.5 text-xs"
-              title="Catálogo, links y descargas de las imágenes de este canvas (también las vinculadas)"
-            >
-              <Images className="h-3.5 w-3.5" />
-              Imágenes ({imageCount})
-            </Button>
-          )}
-        </div>
+              <Link2 className="h-[18px] w-[18px]" aria-hidden /> <span className={dockLabel}>Vincular</span>
+            </button>
+          </>
         )}
       </div>
     </div>
@@ -444,7 +331,7 @@ function SaveStatus({
   }, [saveStatus, lastSavedAt]);
 
   return (
-    <div className="flex items-center gap-1 text-xs text-muted-foreground px-1" title="Estado de guardado del canvas">
+    <div className="flex h-10 items-center gap-1.5 rounded-xl bg-card px-3 text-xs text-muted-foreground shadow-lg" title="Estado de guardado del canvas">
       {saveStatus === "saving" ? (
         <>
           <Loader2 className="h-3 w-3 animate-spin" />

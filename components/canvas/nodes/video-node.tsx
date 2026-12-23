@@ -4,10 +4,11 @@ import { memo, useCallback, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Video, Loader2, AlertCircle, Play, ZoomIn } from "lucide-react";
 import { HANDLE_IDS, topHandleId, type VideoNodeData } from "../lib/canvas-types";
-import { NodeStatus, NodeDeleteButton, AIBadge } from "./node-status";
+import { NodeStatus, NodeDeleteButton } from "./node-status";
 import { NodeLabel } from "./node-label";
 import { LinkUsageRow } from "./link-usage";
 import { HistoryNav } from "./history-nav";
+import { cleanLook, lookLabel } from "@/lib/look";
 import { useNodeUpdate } from "../hooks/use-node-update";
 import { useUpstreamPromptLabel } from "../hooks/use-upstream-prompt-label";
 import { useCanvasContext } from "../canvas-context";
@@ -17,7 +18,7 @@ import { MediaViewerModal, type MediaViewerEntry } from "./media-viewer-modal";
 const statusColors: Record<string, string> = {
   idle: "border-border",
   generating: "border-amber-500 shadow-amber-500/20 shadow-lg",
-  completed: "border-green-500",
+  completed: "border-border",
   error: "border-red-500",
 };
 
@@ -66,6 +67,9 @@ export const VideoNodeComponent = memo(function VideoNode({ id, data, selected }
   }, [id, history, nodeData, updateNodeData]);
 
   const displayUrl = nodeData.outputUrl;
+  // Con resultado va sobre la imagen: así el nodo no crece ni pisa a los vecinos.
+  const settingsText = [nodeData.modelName, nodeData.duration ? `${nodeData.duration} s` : null, nodeData.aspectRatio, nodeData.resolution].filter(Boolean).join(" · ");
+  const lookNames = cleanLook(nodeData.look ?? [], "video").map(lookLabel).join(", ");
   const isViewingLatest = effectiveIndex === totalOutputs - 1;
   const isVertical = nodeData.aspectRatio === "9:16";
   const isResized = hasFixedSize;
@@ -114,14 +118,7 @@ export const VideoNodeComponent = memo(function VideoNode({ id, data, selected }
       {/* Header */}
       <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border/50">
         <Video className="h-[18px] w-[18px] text-amber-400 shrink-0" />
-        <AIBadge />
         <NodeLabel value={nodeData.label || ""} placeholder="Video" onChange={(label) => updateNodeData(id, { ...nodeData, label })} />
-        <div className="flex items-center gap-1 text-[13px] text-muted-foreground">
-          {nodeData.modelName && <span className="truncate max-w-[80px]">{nodeData.modelName}</span>}
-          <span>{nodeData.duration}s</span>
-          <span>{nodeData.aspectRatio}</span>
-          <span>{nodeData.resolution}</span>
-        </div>
         <NodeStatus nodeId={id} status={status} />
         <NodeDeleteButton nodeId={id} />
       </div>
@@ -139,9 +136,11 @@ export const VideoNodeComponent = memo(function VideoNode({ id, data, selected }
 
       {/* Body */}
       <div className={`px-3 py-2 space-y-1.5 ${isResized ? "flex-1 min-h-0 flex flex-col" : ""}`}>
+        {!displayUrl && <p className="truncate text-[13px] text-muted-foreground">{settingsText}</p>}
         <p className={`text-[15px] line-clamp-2 ${nodeData.prompt ? "text-muted-foreground" : upstreamLabel ? "text-violet-400/80 italic" : "text-muted-foreground"}`}>
           {nodeData.prompt || upstreamLabel || "Sin prompt configurado"}
         </p>
+        {lookNames && <p className="truncate text-[13px] text-muted-foreground" title={`Dirección visual: ${lookNames}`}>Dirección visual: {lookNames}</p>}
 
         {displayUrl ? (
           <div className={`mt-1 space-y-1 ${isResized ? "flex-1 min-h-0 flex flex-col" : ""}`}>
@@ -168,11 +167,9 @@ export const VideoNodeComponent = memo(function VideoNode({ id, data, selected }
               >
                 <Play className="h-8 w-8 text-white/80" />
               </button>
-              {!isViewingLatest && effectiveIndex >= 0 && (
-                <div className="absolute top-1 left-1 bg-black/60 text-white text-[12px] px-1.5 py-0.5 rounded pointer-events-none">
-                  {history[effectiveIndex]?.modelName || "Anterior"}
-                </div>
-              )}
+              <div className="absolute top-1 left-1 bg-black/60 text-white text-[12px] px-1.5 py-0.5 rounded pointer-events-none max-w-[calc(100%-3rem)] truncate" title={settingsText}>
+                {!isViewingLatest && effectiveIndex >= 0 ? history[effectiveIndex]?.modelName || "Anterior" : settingsText}
+              </div>
               <button
                 onClick={(e) => {
                   e.stopPropagation();

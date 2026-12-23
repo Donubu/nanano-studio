@@ -8,6 +8,7 @@
 // video por modelo) lo resuelve este módulo con las mismas reglas que la UI.
 // Lo que no pasa la validación se descarta con un aviso, nunca se aplica.
 
+import { cleanLook } from "@/lib/look";
 import {
   HANDLE_IDS,
   baseHandleId,
@@ -110,6 +111,8 @@ export interface AssistOp {
   audio_enabled?: boolean;
   number_of_images?: number;
   negative_prompt?: string;
+  // Dirección visual (ids de lib/look.ts); [] la quita.
+  look?: string[];
   system_instruction?: string;
   temperature?: number;
   output_as_prompt?: boolean;
@@ -297,6 +300,9 @@ export function buildAssistPlan(
     if (type === "text-practicante" && typeof op.output_as_prompt === "boolean") {
       patch.outputAsPrompt = op.output_as_prompt;
     }
+
+    // Solo nodos que generan: los de parámetros no la llevan.
+    if ((type === "image" || type === "video") && op.look) patch.look = cleanLook(op.look, type);
 
     if (gen === "image") {
       if (op.aspect_ratio) {

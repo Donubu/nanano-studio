@@ -12,6 +12,7 @@ import type { CanvasGenerationConfig, CanvasModel } from "../canvas-workspace";
 import { getVideoCapabilities, reconcileVideoSettings, veoForcesEightSeconds } from "../lib/video-capabilities";
 import { useCanvasContext } from "../canvas-context";
 import { supportsTextThinking } from "@/lib/text-thinking";
+import { LookChips, PromptGuide } from "@/components/studio/prompt-guide";
 import { CharacterInheritedSection } from "./character-inherited-section";
 import { thumbUrl } from "../lib/thumb";
 import type { CharacterNodeData, LinkedNodeData } from "../lib/canvas-types";
@@ -68,7 +69,7 @@ export function NodeConfigPanel({
   onClose,
   onFocusNode,
 }: NodeConfigPanelProps) {
-  const { canEdit } = useCanvasContext();
+  const { canEdit, projectId } = useCanvasContext();
   const data = node.data as unknown as CanvasNodeData;
   const type = node.type as "text" | "image" | "video";
   const Icon = typeIcons[type] || MessageSquare;
@@ -206,13 +207,34 @@ export function NodeConfigPanel({
             placeholder="Escribe el prompt..."
             className="text-sm min-h-[80px] resize-y"
           />
+          {(type === "image" || type === "video") && (
+            <div className="space-y-2 pt-1">
+              {/* key: el deshacer de "Mejorar prompt" es de este nodo */}
+              <PromptGuide
+                key={node.id}
+                kind={type}
+                projectId={projectId}
+                prompt={nodeData.prompt || ""}
+                onPromptChange={(prompt) => onUpdateData(node.id, { prompt } as Partial<CanvasNodeData>)}
+                look={(nodeData as ImageNodeData | VideoNodeData).look ?? []}
+                onLookChange={(look) => onUpdateData(node.id, { look } as Partial<CanvasNodeData>)}
+                hasReferences={referenceEdges.length > 0 || hasFirstFrame}
+                disabled={isLocked || !canEdit}
+              />
+              <LookChips
+                kind={type}
+                look={(nodeData as ImageNodeData | VideoNodeData).look ?? []}
+                onLookChange={(look) => onUpdateData(node.id, { look } as Partial<CanvasNodeData>)}
+              />
+            </div>
+          )}
         </div>
 
         {/* Negative prompt - always editable for image/video (unless locked).
             Hidden for video models whose API has no negative prompt (Gemini Omni). */}
         {(type === "image" || (type === "video" && videoCaps?.supportsNegativePrompt !== false)) && (
           <div className="space-y-1.5">
-            <Label className="text-xs">Negative Prompt</Label>
+            <Label className="text-xs">Prompt negativo</Label>
             <Textarea
               value={(nodeData as ImageNodeData | VideoNodeData).negativePrompt || ""}
               onChange={(e) => onUpdateData(node.id, { negativePrompt: e.target.value } as Partial<CanvasNodeData>)}
@@ -640,7 +662,7 @@ function TextSettings({ data, onUpdate, models }: { data: TextNodeData; onUpdate
       )}
 
       <div className="space-y-1.5">
-        <Label className="text-xs">System Instruction</Label>
+        <Label className="text-xs">Instrucciones del sistema</Label>
         <Textarea
           value={data.systemInstruction || ""}
           onChange={(e) => onUpdate({ systemInstruction: e.target.value })}
@@ -650,7 +672,7 @@ function TextSettings({ data, onUpdate, models }: { data: TextNodeData; onUpdate
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label className="text-xs">Temperature</Label>
+          <Label className="text-xs">Temperatura</Label>
           <Input
             type="number"
             min={0}
@@ -662,7 +684,7 @@ function TextSettings({ data, onUpdate, models }: { data: TextNodeData; onUpdate
           />
         </div>
         <div className="space-y-1.5">
-          <Label className="text-xs">Max Tokens</Label>
+          <Label className="text-xs">Máximo de tokens</Label>
           <Input
             type="number"
             min={1}
@@ -681,7 +703,7 @@ function ImageSettings({ data, onUpdate }: { data: ImageNodeData; onUpdate: (u: 
   return (
     <>
       <div className="space-y-1.5">
-        <Label className="text-xs">Aspect Ratio</Label>
+        <Label className="text-xs">Proporción</Label>
         <div className="flex gap-1.5 flex-wrap">
           {["16:9", "9:16", "1:1", "4:3", "3:4"].map((ar) => (
             <button
@@ -699,7 +721,7 @@ function ImageSettings({ data, onUpdate }: { data: ImageNodeData; onUpdate: (u: 
         </div>
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">Resolution</Label>
+        <Label className="text-xs">Resolución</Label>
         <div className="flex gap-1.5">
           {["1K", "2K", "4K"].map((res) => (
             <button
@@ -751,7 +773,7 @@ function VideoSettings({ data, model, hasFirstFrame, hasInterpolation, hasRefere
         </div>
       ) : (
       <div className="space-y-1.5">
-        <Label className="text-xs">Duration</Label>
+        <Label className="text-xs">Duración</Label>
         {caps.durations.length > 12 ? (
           // Listas largas (Seedance 2.5: 4..30s) → select en vez de 27 botones.
           <select
@@ -791,7 +813,7 @@ function VideoSettings({ data, model, hasFirstFrame, hasInterpolation, hasRefere
       </div>
       )}
       <div className="space-y-1.5">
-        <Label className="text-xs">Aspect Ratio</Label>
+        <Label className="text-xs">Proporción</Label>
         <div className="flex gap-1.5 flex-wrap">
           {caps.aspectRatios.map((ar) => (
             <button
@@ -815,7 +837,7 @@ function VideoSettings({ data, model, hasFirstFrame, hasInterpolation, hasRefere
         </div>
       ) : (
       <div className="space-y-1.5">
-        <Label className="text-xs">Resolution</Label>
+        <Label className="text-xs">Resolución</Label>
         <div className="flex gap-1.5 flex-wrap">
           {caps.resolutions.map((res) => {
             const needsDuration8 = isVeo && (res === "1080p" || res === "4K");

@@ -72,6 +72,7 @@ export interface ImageNodeData extends BaseNodeData {
   negativePrompt?: string;
   seed?: number;
   numberOfImages?: number;
+  look?: string[]; // Dirección visual (ids de lib/look.ts); se suma al prompt al ejecutar
   outputUrl?: string;
   outputHistory?: OutputHistoryEntry[];
 }
@@ -89,6 +90,7 @@ export interface VideoNodeData extends BaseNodeData {
   firstFrameUrl?: string;
   lastFrameUrl?: string;
   referenceImageUrls?: string[];
+  look?: string[]; // Dirección visual (ids de lib/look.ts); se suma al prompt al ejecutar
   outputUrl?: string;
   outputHistory?: OutputHistoryEntry[];
 }

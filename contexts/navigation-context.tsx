@@ -295,6 +295,8 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Un menú o diálogo que se cerró con este mismo Escape ya lo marcó.
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && layersRef.current.length > 0) {
         e.preventDefault();
         e.stopPropagation();

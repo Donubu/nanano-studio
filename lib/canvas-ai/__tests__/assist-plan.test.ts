@@ -24,6 +24,24 @@ const models: AssistModels = {
 const empty = { nodes: [], edges: [] };
 
 describe("buildAssistPlan", () => {
+  it("guarda la dirección visual en imagen y video, y [] la quita", () => {
+    const plan = buildAssistPlan(
+      {
+        ops: [
+          { op: "add_node", ref: "i", node_type: "image", prompt: "Un café", look: ["acercamiento", "hora-dorada", "no-existe"] },
+          { op: "add_node", ref: "v", node_type: "video", prompt: "Un café", look: ["acercamiento"] },
+          { op: "update_node", node: "vieja", look: [] },
+        ],
+      },
+      { nodes: [{ id: "vieja", type: "image" }], edges: [] },
+      models,
+    );
+    // El movimiento de cámara es solo de video.
+    expect(plan.addNodes.find((n) => n.type === "image")?.data.look).toEqual(["hora-dorada"]);
+    expect(plan.addNodes.find((n) => n.type === "video")?.data.look).toEqual(["acercamiento"]);
+    expect(plan.updates).toEqual([{ id: "vieja", patch: { look: [] } }]);
+  });
+
   it("crea nodos con defaults y los conecta con los handles correctos", () => {
     const plan = buildAssistPlan(
       {

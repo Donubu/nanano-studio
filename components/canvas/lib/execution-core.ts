@@ -14,6 +14,7 @@ import { resolveScriptContext, sceneReferenceImages } from "./scene-context";
 import { galleryOutput, lookupFrom, nodeTextOutput, staticTextOutput } from "./node-outputs";
 import type { CanvasGenerationConfig } from "../canvas-workspace";
 import { isNanoBananaModelId } from "@/lib/image-model-family";
+import { composePrompt } from "@/lib/look";
 
 /** Tipos de nodo que se ejecutan (los demás solo entregan lo que tienen). */
 export const AI_NODE_TYPES: ReadonlySet<string> = new Set(["text", "text-practicante", "image", "video"]);
@@ -649,9 +650,10 @@ export async function runCanvasNode({
         // narrative cues, not visual content, and the model otherwise
         // renders them as on-screen text.
         const cleanContext = scriptContext ? filterSceneTextForVisuals(promptContext) : promptContext;
-        const fullPrompt = cleanContext
-          ? `${cleanContext}\n\n${imgData.prompt}`
-          : imgData.prompt;
+        const fullPrompt = composePrompt(
+          cleanContext ? `${cleanContext}\n\n${imgData.prompt}` : imgData.prompt,
+          imgData.look ?? [], "image",
+        );
 
         if (isNanoBananaModel(imgData.modelId, generationConfig)) {
           result = await executeNanoBananaNode(io, conversationId, fullPrompt, imgData, referenceImageUrls, scriptContext, referencesPrioritized);
@@ -665,9 +667,10 @@ export async function runCanvasNode({
       case "video": {
         const vidData = effectiveData as VideoNodeData;
         const cleanContext = scriptContext ? filterSceneTextForVisuals(promptContext) : promptContext;
-        const fullPrompt = cleanContext
-          ? `${cleanContext}\n\n${vidData.prompt}`
-          : vidData.prompt;
+        const fullPrompt = composePrompt(
+          cleanContext ? `${cleanContext}\n\n${vidData.prompt}` : vidData.prompt,
+          vidData.look ?? [], "video",
+        );
         // Video endpoint doesn't accept systemInstruction → prepend context to prompt
         const promptWithContext = scriptContext ? `${scriptContext}\n\n${fullPrompt}` : fullPrompt;
 

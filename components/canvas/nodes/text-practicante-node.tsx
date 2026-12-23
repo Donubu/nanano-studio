@@ -15,7 +15,7 @@ import { ResizeHandle, nodeSizeClass, useHasFixedSize } from "./resize-handle";
 const statusColors: Record<string, string> = {
   idle: "border-border",
   generating: "border-amber-500 shadow-amber-500/20 shadow-lg",
-  completed: "border-green-500",
+  completed: "border-border",
   error: "border-red-500",
 };
 

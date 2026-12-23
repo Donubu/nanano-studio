@@ -4,7 +4,7 @@ import { memo, useCallback, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { ImageIcon, Loader2, AlertCircle, ZoomIn } from "lucide-react";
 import { HANDLE_IDS, topHandleId, type ImageNodeData } from "../lib/canvas-types";
-import { NodeStatus, NodeDeleteButton, AIBadge } from "./node-status";
+import { NodeStatus, NodeDeleteButton } from "./node-status";
 import { LinkUsageRow } from "./link-usage";
 import { NodeLabel } from "./node-label";
 import { HistoryNav } from "./history-nav";
@@ -14,11 +14,12 @@ import { useCanvasContext } from "../canvas-context";
 import { ResizeHandle, nodeSizeClass, useHasFixedSize, standardMediaSize } from "./resize-handle";
 import { MediaViewerModal, type MediaViewerEntry } from "./media-viewer-modal";
 import { CanvasImg } from "./canvas-img";
+import { cleanLook, lookLabel } from "@/lib/look";
 
 const statusColors: Record<string, string> = {
   idle: "border-border",
   generating: "border-purple-500 shadow-purple-500/20 shadow-lg",
-  completed: "border-green-500",
+  completed: "border-border",
   error: "border-red-500",
 };
 
@@ -69,6 +70,9 @@ export const ImageNodeComponent = memo(function ImageNode({ id, data, selected }
   }, [id, history, nodeData, updateNodeData]);
 
   const displayUrl = nodeData.outputUrl;
+  // Con resultado va sobre la imagen: así el nodo no crece ni pisa a los vecinos.
+  const settingsText = [nodeData.modelName, nodeData.aspectRatio, nodeData.resolution].filter(Boolean).join(" · ");
+  const lookNames = cleanLook(nodeData.look ?? [], "image").map(lookLabel).join(", ");
   const isViewingLatest = effectiveIndex === totalOutputs - 1;
   const isResized = hasFixedSize;
   // Caja de tamaño estándar según la relación de aspecto (16:9, 9:16, 1:1...),
@@ -111,13 +115,7 @@ export const ImageNodeComponent = memo(function ImageNode({ id, data, selected }
       {/* Header */}
       <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border/50">
         <ImageIcon className="h-[18px] w-[18px] text-purple-400 shrink-0" />
-        <AIBadge />
         <NodeLabel value={nodeData.label || ""} placeholder="Imagen" onChange={(label) => updateNodeData(id, { ...nodeData, label })} />
-        <div className="flex items-center gap-1 text-[13px] text-muted-foreground">
-          {nodeData.modelName && <span className="truncate max-w-[80px]">{nodeData.modelName}</span>}
-          <span>{nodeData.aspectRatio}</span>
-          <span>{nodeData.resolution}</span>
-        </div>
         <NodeStatus nodeId={id} status={status} />
         <NodeDeleteButton nodeId={id} />
       </div>
@@ -125,9 +123,11 @@ export const ImageNodeComponent = memo(function ImageNode({ id, data, selected }
       {/* Body */}
       <div className={`px-3 py-2 space-y-1.5 ${isResized ? "flex-1 min-h-0 flex flex-col" : ""}`}>
         <LinkUsageRow nodeId={id} kind="image" />
+        {!displayUrl && <p className="truncate text-[13px] text-muted-foreground">{settingsText}</p>}
         <p className={`text-[15px] line-clamp-2 ${nodeData.prompt ? "text-muted-foreground" : upstreamLabel ? "text-violet-400/80 italic" : "text-muted-foreground"}`}>
           {nodeData.prompt || upstreamLabel || "Sin prompt configurado"}
         </p>
+        {lookNames && <p className="truncate text-[13px] text-muted-foreground" title={`Dirección visual: ${lookNames}`}>Dirección visual: {lookNames}</p>}
 
         {displayUrl ? (
           <div className={`mt-1 space-y-1 ${isResized ? "flex-1 min-h-0 flex flex-col" : ""}`}>
@@ -145,11 +145,9 @@ export const ImageNodeComponent = memo(function ImageNode({ id, data, selected }
                     : "w-full h-full object-cover rounded-md"
                 }
               />
-              {!isViewingLatest && effectiveIndex >= 0 && (
-                <div className="absolute top-1 left-1 bg-black/60 text-white text-[12px] px-1.5 py-0.5 rounded">
-                  {history[effectiveIndex]?.modelName || "Anterior"}
-                </div>
-              )}
+              <div className="absolute top-1 left-1 bg-black/60 text-white text-[12px] px-1.5 py-0.5 rounded max-w-[calc(100%-3rem)] truncate" title={settingsText}>
+                {!isViewingLatest && effectiveIndex >= 0 ? history[effectiveIndex]?.modelName || "Anterior" : settingsText}
+              </div>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
