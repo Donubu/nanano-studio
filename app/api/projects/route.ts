@@ -16,6 +16,7 @@ interface ProjectRow extends RowDataPacket {
   hidden: boolean;
   created_at: Date;
   generation_count: number;
+  conversation_count: number;
   user_count: number;
   estimated_cost: number;
   last_message_at: Date | null;
@@ -42,6 +43,7 @@ export async function GET(request: NextRequest) {
     const genSubquery = `
       SELECT
         conv.project_id,
+        COUNT(*) as conversation_count,
         SUM(conv.total_estimated_cost) as estimated_cost,
         MAX(conv.updated_at) as last_message_at
       FROM conversations conv
@@ -85,6 +87,7 @@ export async function GET(request: NextRequest) {
       const [rows] = await pool.execute<ProjectRow[]>(`
         SELECT p.id, p.title, p.description, p.client_id, p.status, p.hidden, p.is_personal, p.owner_user_id, p.created_at,
           c.name as client_name, c.logo as client_logo, 0 as generation_count,
+          COALESCE(gen.conversation_count, 0) as conversation_count,
           ${costSelect},
           gen.last_message_at
         ${baseQuery} ORDER BY gen.last_message_at DESC, p.created_at DESC LIMIT ? OFFSET ?
@@ -95,6 +98,7 @@ export async function GET(request: NextRequest) {
     const [rows] = await pool.execute<ProjectRow[]>(`
       SELECT p.id, p.title, p.description, p.client_id, p.status, p.hidden, p.is_personal, p.owner_user_id, p.created_at,
         c.name as client_name, c.logo as client_logo, 0 as generation_count,
+          COALESCE(gen.conversation_count, 0) as conversation_count,
         ${costSelect},
         gen.last_message_at
       ${baseQuery} ORDER BY gen.last_message_at DESC, p.created_at DESC
@@ -138,8 +142,8 @@ export async function POST(request: NextRequest) {
     const { title, description, client_id, status, hidden } = parsed.data;
 
     const [result] = await pool.execute<ResultSetHeader>(
-      "INSERT INTO projects (title, description, client_id, status, hidden) VALUES (?, ?, ?, ?, ?)",
-      [title, description || null, client_id || null, status, hidden ? 1 : 0]
+      "INSERT INTO projects (title, description, client_id, status, hidden, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?)",
+      [title, description || null, client_id || null, status, hidden ? 1 : 0, session.user.id]
     );
 
     return NextResponse.json(

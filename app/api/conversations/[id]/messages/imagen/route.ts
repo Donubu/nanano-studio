@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { generateImagen, ImagenAspectRatio, ImagenResolution, Labels } from "@/lib/google-ai-imagen";
 import { generateXaiImage, XaiImageAspectRatio, XaiImageResolution } from "@/lib/xai-image";
@@ -154,12 +155,11 @@ export async function POST(
           m.cost_image_1k,
           m.cost_image_2k,
           m.cost_image_4k
-        FROM project_generation_models pgm
+        FROM ${MODEL_CATALOG_SQL} pgm
         JOIN models m ON pgm.model_id = m.id
-        JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-        WHERE pgm.project_id = ? AND pgm.generation_type = ? AND pgc.is_enabled = 1
+        WHERE pgm.generation_type = ?
         ORDER BY pgm.sort_order ASC
-      `, [conversation.project_id, generationType]);
+      `, [generationType]);
 
       if (projectModels.length > 0) {
         const chosen = projectModels.find((m: RowDataPacket) => selected_model_id && m.model_id === selected_model_id)

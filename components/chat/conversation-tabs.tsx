@@ -62,30 +62,10 @@ export function ConversationTabs({
   const cancelEditing = () => {
     setEditingTabId(null);
   };
-  // Determine the active tab type for styling
-  const activeTab = tabs.find(t => t.id === activeTabId);
-  const isGalleryActive = activeTab?.isGallery;
-  const isArchivedActive = activeTab?.isArchived;
-
   return (
-    <div className={cn(
-      "relative z-10 flex items-end gap-0 px-2 pt-2 overflow-x-auto overflow-y-hidden",
-      // Background color based on active tab type
-      isGalleryActive
-        ? "bg-purple-500/5 dark:bg-purple-500/10"
-        : isArchivedActive
-          ? "bg-orange-500/5 dark:bg-orange-500/10"
-          : "bg-primary/5 dark:bg-primary/10"
-    )}>
+    <div className="relative z-10 flex items-end gap-0 px-2 pt-2 overflow-x-auto overflow-y-hidden">
       {/* Bottom border line */}
-      <div className={cn(
-        "absolute bottom-0 left-0 right-0 h-px",
-        isGalleryActive
-          ? "bg-purple-200 dark:bg-purple-800/50"
-          : isArchivedActive
-            ? "bg-orange-200 dark:bg-orange-800/50"
-            : "bg-blue-200 dark:bg-blue-800/50"
-      )} />
+      <div className="absolute bottom-0 left-0 right-0 h-px bg-border" />
 
       {/* Tabs */}
       <div className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden tabs-scroll">
@@ -104,11 +84,7 @@ export function ConversationTabs({
                   ? cn(
                       // Active tab: colored background, extends below border line
                       "-mb-px z-10",
-                      tab.isGallery
-                        ? "bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/50 font-medium"
-                        : tab.isArchived
-                          ? "bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800/50 font-medium"
-                          : "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/50 font-medium"
+                      "bg-accent text-foreground border-border font-medium"
                     )
                   : cn(
                       // Inactive tabs: neutral/muted appearance

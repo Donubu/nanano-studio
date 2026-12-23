@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { modelTypeSql } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-utils";
@@ -29,7 +30,9 @@ interface ModelRow extends RowDataPacket {
   api_backend: string | null;
   is_obsolete: boolean;
   replaced_by_model_id: number | null;
-  project_count: number;
+  generation_type: string;
+  sort_order: number;
+  is_default: boolean;
   created_at: Date;
 }
 
@@ -48,13 +51,12 @@ export async function GET(request: NextRequest) {
     const activeOnly = searchParams.get("active") !== "false";
 
     let query = `
-      SELECT m.*,
-        (SELECT COUNT(*) FROM project_generation_models pgm WHERE pgm.model_id = m.id) as project_count
+      SELECT m.*, ${modelTypeSql("m")} AS generation_type
       FROM models m`;
     if (activeOnly) {
       query += " WHERE m.is_active = TRUE";
     }
-    query += " ORDER BY m.is_obsolete ASC, m.display_name ASC";
+    query += " ORDER BY m.is_obsolete ASC, generation_type ASC, m.sort_order ASC, m.display_name ASC";
 
     const [rows] = await pool.execute<ModelRow[]>(query);
 
@@ -88,6 +90,7 @@ export async function POST(request: NextRequest) {
       supports_image_generation: z.boolean().default(false),
       supports_video_generation: z.boolean().default(false),
       supports_audio_generation: z.boolean().default(false),
+      supports_music_generation: z.boolean().default(false),
       supports_reference_images: z.boolean().default(false),
       max_tokens: z.number().int().min(1).max(1000000).default(8192),
       cost_input_per_million: z.number().min(0).default(0),
@@ -105,7 +108,7 @@ export async function POST(request: NextRequest) {
     const {
       model_id, display_name, description, is_active,
       supports_images, supports_audio, supports_video,
-      supports_image_generation, supports_video_generation, supports_audio_generation,
+      supports_image_generation, supports_video_generation, supports_audio_generation, supports_music_generation,
       supports_reference_images, max_tokens,
       cost_input_per_million, cost_output_per_million,
       cost_image_1k, cost_image_2k, cost_image_4k, cost_video_per_second, cost_audio_per_minute,
@@ -129,16 +132,16 @@ export async function POST(request: NextRequest) {
       `INSERT INTO models (
         model_id, display_name, description, is_active,
         supports_images, supports_audio, supports_video,
-        supports_image_generation, supports_video_generation, supports_audio_generation,
+        supports_image_generation, supports_video_generation, supports_audio_generation, supports_music_generation,
         supports_reference_images, max_tokens,
         cost_input_per_million, cost_output_per_million,
         cost_image_1k, cost_image_2k, cost_image_4k, cost_video_per_second, cost_audio_per_minute,
         api_backend
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         model_id, display_name, description || null, is_active,
         supports_images, supports_audio, supports_video,
-        supports_image_generation, supports_video_generation, supports_audio_generation,
+        supports_image_generation, supports_video_generation, supports_audio_generation, supports_music_generation,
         supports_reference_images, max_tokens,
         cost_input_per_million, cost_output_per_million,
         cost_image_1k, cost_image_2k, cost_image_4k, cost_video_per_second, cost_audio_per_minute,

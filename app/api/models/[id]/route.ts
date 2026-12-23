@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { modelTypeSql } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface ModelRow extends RowDataPacket {
@@ -25,6 +26,9 @@ interface ModelRow extends RowDataPacket {
   cost_video_per_second: number;
   cost_audio_per_minute: number;
   api_backend: string | null;
+  is_obsolete: boolean;
+  is_default: boolean;
+  generation_type: string;
 }
 
 // GET - Obtener modelo por ID
@@ -88,6 +92,7 @@ export async function PUT(
       supports_image_generation,
       supports_video_generation,
       supports_audio_generation,
+      supports_music_generation,
       supports_reference_images,
       max_tokens,
       cost_input_per_million,
@@ -102,7 +107,7 @@ export async function PUT(
 
     // Verificar que existe
     const [existing] = await pool.execute<ModelRow[]>(
-      "SELECT id FROM models WHERE id = ?",
+      `SELECT id, is_active, is_obsolete, is_default, ${modelTypeSql("models")} AS generation_type FROM models WHERE id = ?`,
       [id]
     );
 
@@ -111,6 +116,21 @@ export async function PUT(
         { error: "Modelo no encontrado" },
         { status: 404 }
       );
+    }
+
+    // Predeterminado de su tipo: uno solo, y tiene que estar disponible.
+    if (body.is_default === true) {
+      if (!existing[0].is_active || existing[0].is_obsolete) {
+        return NextResponse.json({ error: "Un modelo inactivo no puede ser el predeterminado" }, { status: 400 });
+      }
+      await pool.execute<ResultSetHeader>(
+        `UPDATE models SET is_default = (id = ?) WHERE ${modelTypeSql("models")} = ?`,
+        [id, existing[0].generation_type]
+      );
+      return NextResponse.json({ success: true });
+    }
+    if (existing[0].is_default && is_active === false) {
+      return NextResponse.json({ error: "Es el modelo predeterminado: elige otro antes de desactivarlo" }, { status: 400 });
     }
 
     // Si se está cambiando el model_id, verificar que no exista
@@ -140,6 +160,7 @@ export async function PUT(
         supports_image_generation = COALESCE(?, supports_image_generation),
         supports_video_generation = COALESCE(?, supports_video_generation),
         supports_audio_generation = COALESCE(?, supports_audio_generation),
+        supports_music_generation = COALESCE(?, supports_music_generation),
         supports_reference_images = COALESCE(?, supports_reference_images),
         max_tokens = COALESCE(?, max_tokens),
         cost_input_per_million = COALESCE(?, cost_input_per_million),
@@ -162,6 +183,7 @@ export async function PUT(
         supports_image_generation ?? null,
         supports_video_generation ?? null,
         supports_audio_generation ?? null,
+        supports_music_generation ?? null,
         supports_reference_images ?? null,
         max_tokens ?? null,
         cost_input_per_million ?? null,

@@ -347,7 +347,7 @@ export function MessageContent({
       )}
       {/* User name on user messages (for shared conversations) */}
       {userName && isUser && (
-        <div className="flex items-center gap-1.5 text-xs text-primary-foreground/70 mb-1">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
           {userImage && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={userImage} alt="" className="w-4 h-4 rounded-full" />
@@ -677,9 +677,7 @@ export function MessageContent({
         <div
           className={cn(
             "prose prose-sm max-w-none",
-            isUser
-              ? "prose-invert"
-              : "prose-invert prose-p:text-foreground prose-headings:text-foreground prose-strong:text-foreground prose-code:text-foreground"
+            "prose-invert prose-p:text-foreground prose-headings:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-li:text-foreground"
           )}
         >
           <ReactMarkdown
@@ -696,7 +694,7 @@ export function MessageContent({
                       className={cn(
                         "px-1.5 py-0.5 rounded text-xs font-mono",
                         isUser
-                          ? "bg-white/20"
+                          ? "bg-foreground/10"
                           : "bg-secondary text-amber-700 dark:text-yellow-300"
                       )}
                       {...props}
@@ -716,7 +714,7 @@ export function MessageContent({
                     <pre
                       className={cn(
                         "p-4 rounded-lg overflow-x-auto text-sm",
-                        isUser ? "bg-white/10" : "bg-card"
+                        isUser ? "bg-foreground/10" : "bg-card"
                       )}
                     >
                       <code className={className} {...props}>
@@ -736,7 +734,7 @@ export function MessageContent({
                     className={cn(
                       "underline underline-offset-2",
                       isUser
-                        ? "text-white hover:text-white/80"
+                        ? "text-foreground hover:text-foreground/80"
                         : "text-primary hover:text-primary/80"
                     )}
                     {...props}

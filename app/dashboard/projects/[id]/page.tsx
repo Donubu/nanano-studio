@@ -31,9 +31,6 @@ import {
   Pencil,
   Trash2,
   UserPlus,
-  Cpu,
-  Star,
-  Save,
   ImageIcon,
   Video,
   Plus,
@@ -42,16 +39,9 @@ import {
   Tag,
   MessageSquare,
   BarChart3,
-  Settings,
   Zap,
   DollarSign,
-  Mic,
-  Sparkles,
-  ToggleLeft,
-  ToggleRight,
   CalendarDays,
-  AudioLines,
-  Music,
 } from "lucide-react";
 import { ProjectCalendar } from "@/components/dashboard/project-calendar";
 import Image from "next/image";
@@ -82,12 +72,6 @@ interface User {
   id: number;
   email: string;
   name: string | null;
-}
-
-interface Model {
-  id: number;
-  model_id: string;
-  display_name: string;
 }
 
 interface ProjectTag {
@@ -126,33 +110,7 @@ const statusColors: Record<string, string> = {
   cancelled: "bg-red-500/20 text-red-400",
 };
 
-type TabType = "overview" | "users" | "calendar" | "tags" | "config";
-
-type GenerationType = "text" | "image" | "video" | "audio" | "music";
-
-interface ConfigModelInfo {
-  id: number;
-  model_id: string;
-  display_name: string;
-  label: string;
-  sort_order: number;
-  is_default: boolean;
-  supports_google_search: boolean;
-  api_backend: string | null;
-}
-
-interface TypeConfig {
-  enabled: boolean;
-  models: ConfigModelInfo[];
-}
-
-interface GenerationConfigResponse {
-  text: TypeConfig;
-  image: TypeConfig;
-  video: TypeConfig;
-  audio: TypeConfig;
-  music: TypeConfig;
-}
+type TabType = "overview" | "users" | "calendar" | "tags";
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -178,9 +136,6 @@ export default function ProjectDetailPage() {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
 
-  // Models state (for config tab selectors)
-  const [models, setModels] = useState<Model[]>([]);
-
   // Tags state
   const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
@@ -189,17 +144,6 @@ export default function ProjectDetailPage() {
   const [editingTag, setEditingTag] = useState<number | null>(null);
   const [editTagName, setEditTagName] = useState("");
   const [editTagColor, setEditTagColor] = useState("");
-
-  // Generation config state
-  const [generationConfig, setGenerationConfig] = useState<GenerationConfigResponse>({
-    text: { enabled: false, models: [] },
-    image: { enabled: false, models: [] },
-    video: { enabled: false, models: [] },
-    audio: { enabled: false, models: [] },
-    music: { enabled: false, models: [] },
-  });
-  const [loadingConfig, setLoadingConfig] = useState(false);
-  const [savingConfigType, setSavingConfigType] = useState<GenerationType | null>(null);
 
   // Edit project state
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
@@ -280,18 +224,6 @@ export default function ProjectDetailPage() {
     }
   }, []);
 
-  const fetchModels = useCallback(async () => {
-    try {
-      const res = await fetch("/api/models");
-      if (res.ok) {
-        const data = await res.json();
-        setModels(data);
-      }
-    } catch (err) {
-      console.error("Error fetching models:", err);
-    }
-  }, []);
-
   const fetchProjectTags = useCallback(async () => {
     setLoadingTags(true);
     try {
@@ -304,21 +236,6 @@ export default function ProjectDetailPage() {
       console.error("Error fetching tags:", err);
     } finally {
       setLoadingTags(false);
-    }
-  }, [projectId]);
-
-  const fetchGenerationConfig = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoadingConfig(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}/generation-config`);
-      if (res.ok) {
-        const data = await res.json();
-        setGenerationConfig(data);
-      }
-    } catch (err) {
-      console.error("Error fetching generation config:", err);
-    } finally {
-      if (showLoading) setLoadingConfig(false);
     }
   }, [projectId]);
 
@@ -338,21 +255,17 @@ export default function ProjectDetailPage() {
     fetchProject();
     fetchStats();
     fetchUsers();
-    fetchModels();
     fetchClients();
     fetchProjectTags();
-    fetchGenerationConfig();
-  }, [fetchProject, fetchStats, fetchUsers, fetchModels, fetchClients, fetchProjectTags, fetchGenerationConfig]);
+  }, [fetchProject, fetchStats, fetchUsers, fetchClients, fetchProjectTags]);
 
   useEffect(() => {
     if (activeTab === "users") {
       fetchProjectUsers();
     } else if (activeTab === "tags") {
       fetchProjectTags();
-    } else if (activeTab === "config") {
-      fetchGenerationConfig();
     }
-  }, [activeTab, fetchProjectUsers, fetchProjectTags, fetchGenerationConfig]);
+  }, [activeTab, fetchProjectUsers, fetchProjectTags]);
 
   // User handlers
   const handleAddUser = async () => {
@@ -462,36 +375,6 @@ export default function ProjectDetailPage() {
       }
     } catch (err) {
       console.error("Error:", err);
-    }
-  };
-
-  // Generation config handlers
-  const handleUpdateGenerationConfig = async (
-    type: GenerationType,
-    updates: Record<string, unknown>
-  ) => {
-    setSavingConfigType(type);
-
-    try {
-      const res = await fetch(`/api/projects/${projectId}/generation-config`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          generation_type: type,
-          ...updates,
-        }),
-      });
-
-      if (res.ok) {
-        fetchGenerationConfig(false);
-      } else {
-        const data = await res.json();
-        alert(data.error || "Error al actualizar configuración");
-      }
-    } catch (err) {
-      console.error("Error:", err);
-    } finally {
-      setSavingConfigType(null);
     }
   };
 
@@ -748,7 +631,6 @@ export default function ProjectDetailPage() {
             { id: "users" as TabType, label: "Usuarios", icon: Users },
             { id: "calendar" as TabType, label: "Calendario", icon: CalendarDays },
             { id: "tags" as TabType, label: "Etiquetas", icon: Tag },
-            { id: "config" as TabType, label: "Configuración", icon: Settings },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -772,56 +654,6 @@ export default function ProjectDetailPage() {
         {activeTab === "overview" && (
           <div className="p-6">
             <div className="grid grid-cols-2 gap-6">
-              <div>
-                <h3 className="font-medium mb-3 flex items-center gap-2">
-                  <Settings className="h-4 w-4 text-muted-foreground" />
-                  Tipos de Generación
-                </h3>
-                {(() => {
-                  const typeLabels: Record<GenerationType, { label: string; icon: typeof MessageSquare }> = {
-                    text: { label: "Texto", icon: MessageSquare },
-                    image: { label: "Imagen", icon: ImageIcon },
-                    video: { label: "Video", icon: Video },
-                    audio: { label: "Audio", icon: Mic },
-                    music: { label: "Música", icon: Music },
-                  };
-                  const enabledTypes = (["text", "image", "video", "audio", "music"] as GenerationType[]).filter(
-                    (type) => generationConfig[type]?.enabled
-                  );
-
-                  if (enabledTypes.length === 0) {
-                    return <p className="text-sm text-muted-foreground">Sin tipos habilitados</p>;
-                  }
-
-                  return (
-                    <div className="space-y-3">
-                      {enabledTypes.map((type) => {
-                        const config = generationConfig[type];
-                        const { label, icon: Icon } = typeLabels[type];
-                        return (
-                          <div key={type} className="flex items-start gap-2 text-sm">
-                            <Icon className="h-4 w-4 text-primary mt-0.5" />
-                            <div>
-                              <span className="font-medium">{label}</span>
-                              <div className="text-xs text-muted-foreground mt-0.5 space-y-0.5">
-                                {config.models.length > 0 ? config.models.map((m) => (
-                                  <div key={m.id} className="flex items-center gap-1">
-                                    <Zap className="h-3 w-3" />
-                                    <span>{m.label ? `${m.label} — ` : ""}{m.display_name}</span>
-                                    {m.is_default && <span className="text-[9px] text-primary">(default)</span>}
-                                  </div>
-                                )) : (
-                                  <span className="text-yellow-500">Sin modelos asignados</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </div>
               <div>
                 <h3 className="font-medium mb-3 flex items-center gap-2">
                   <Tag className="h-4 w-4 text-muted-foreground" />
@@ -1059,186 +891,6 @@ export default function ProjectDetailPage() {
                   ))}
                 </TableBody>
               </Table>
-            )}
-          </div>
-        )}
-
-        {/* Config Tab */}
-        {activeTab === "config" && (
-          <div className="p-6 space-y-6">
-            <div className="space-y-2">
-              <h3 className="font-medium">Configuración de Tipos de Generación</h3>
-              <p className="text-sm text-muted-foreground">
-                Habilita o deshabilita tipos de generación y asigna los modelos disponibles para cada uno.
-              </p>
-            </div>
-
-            {loadingConfig ? (
-              <div className="flex justify-center py-8">
-                <Loader2 className="h-6 w-6 animate-spin text-primary" />
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {(["text", "image", "video", "audio", "music"] as GenerationType[]).map((type) => {
-                  const config = generationConfig[type];
-                  const typeLabels: Record<GenerationType, { label: string; icon: typeof MessageSquare }> = {
-                    text: { label: "Texto", icon: MessageSquare },
-                    image: { label: "Imagen", icon: ImageIcon },
-                    video: { label: "Video", icon: Video },
-                    audio: { label: "Audio", icon: Mic },
-                    music: { label: "Música", icon: Music },
-                  };
-                  const { label, icon: Icon } = typeLabels[type];
-                  const isSaving = savingConfigType === type;
-
-                  return (
-                    <div
-                      key={type}
-                      className={`p-4 rounded-lg border transition-colors ${
-                        config.enabled
-                          ? "bg-card border-border/50"
-                          : "bg-muted/50 border-border/30 opacity-75"
-                      }`}
-                    >
-                      {/* Header with toggle */}
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-3">
-                          <div className={`p-2 rounded-lg ${config.enabled ? "bg-primary/10" : "bg-muted"}`}>
-                            <Icon className={`h-5 w-5 ${config.enabled ? "text-primary" : "text-muted-foreground"}`} />
-                          </div>
-                          <div>
-                            <div className="font-medium">{label}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {config.enabled ? "Habilitado" : "Deshabilitado"}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => handleUpdateGenerationConfig(type, { is_enabled: !config.enabled })}
-                          disabled={isSaving}
-                          className="transition-colors"
-                        >
-                          {isSaving ? (
-                            <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                          ) : config.enabled ? (
-                            <ToggleRight className="h-8 w-8 text-primary" />
-                          ) : (
-                            <ToggleLeft className="h-8 w-8 text-muted-foreground" />
-                          )}
-                        </button>
-                      </div>
-
-                      {/* Model list */}
-                      {config.enabled && (
-                        <div className="pt-4 border-t border-border/30 space-y-3">
-                          {/* Assigned models */}
-                          {config.models.length > 0 && (
-                            <div className="space-y-2">
-                              {config.models.map((model, index) => (
-                                <div key={model.id} className="flex items-center gap-2 p-2 rounded-lg bg-muted/50 border border-border/30">
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2">
-                                      {model.is_default && (
-                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/20 text-primary font-medium shrink-0">
-                                          Default
-                                        </span>
-                                      )}
-                                      <input
-                                        type="text"
-                                        defaultValue={model.label}
-                                        placeholder="Label (ej: Normal, HQ, Ultra...)"
-                                        onBlur={(e) => {
-                                          if (e.target.value !== model.label) {
-                                            handleUpdateGenerationConfig(type, {
-                                              action: "update_model",
-                                              model_id: model.id,
-                                              label: e.target.value,
-                                            });
-                                          }
-                                        }}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                                        }}
-                                        className="bg-transparent border-0 border-b border-border/30 focus:border-primary text-sm px-1 py-0.5 w-28 outline-none"
-                                      />
-                                      <span className="text-sm font-medium truncate">
-                                        {model.display_name}
-                                      </span>
-                                      <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                                        {model.model_id}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    {!model.is_default && (
-                                      <button
-                                        onClick={() => handleUpdateGenerationConfig(type, {
-                                          action: "set_default",
-                                          model_id: model.id,
-                                        })}
-                                        className="text-xs text-muted-foreground hover:text-primary px-1.5 py-0.5 rounded hover:bg-primary/10"
-                                        title="Hacer default"
-                                        disabled={isSaving}
-                                      >
-                                        Default
-                                      </button>
-                                    )}
-                                    <button
-                                      onClick={() => handleUpdateGenerationConfig(type, {
-                                        action: "remove_model",
-                                        model_id: model.id,
-                                      })}
-                                      className="text-muted-foreground hover:text-red-400 p-1 rounded hover:bg-red-500/10"
-                                      title="Quitar modelo"
-                                      disabled={isSaving}
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Add model */}
-                          <div className="flex items-center gap-2">
-                            <select
-                              className="flex-1 bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm"
-                              defaultValue=""
-                              onChange={(e) => {
-                                if (e.target.value) {
-                                  handleUpdateGenerationConfig(type, {
-                                    action: "add_model",
-                                    model_id: Number(e.target.value),
-                                    label: "",
-                                  });
-                                  e.target.value = "";
-                                }
-                              }}
-                              disabled={isSaving}
-                            >
-                              <option value="">+ Agregar modelo...</option>
-                              {models
-                                .filter(m => !config.models.some(cm => cm.id === m.id))
-                                .map((model) => (
-                                  <option key={model.id} value={model.id}>
-                                    {model.display_name}
-                                  </option>
-                                ))}
-                            </select>
-                          </div>
-
-                          {config.models.length === 0 && (
-                            <p className="text-xs text-muted-foreground text-center py-2">
-                              No hay modelos asignados. Agrega al menos uno.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
             )}
           </div>
         )}

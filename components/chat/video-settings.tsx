@@ -14,7 +14,7 @@ import { useState, useRef } from "react";
 import { VideoDuration, VideoResolution, VideoAspectRatio } from "@/types/video";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { getOpenRouterModelCaps } from "@/lib/openrouter-video-caps";
+import { describeOpenRouterPricing, getOpenRouterModelCaps } from "@/lib/openrouter-video-caps";
 
 export type VideoProvider = "google" | "xai" | "kling" | "omni" | "seedance";
 
@@ -125,7 +125,7 @@ export function VideoSettings({
   const isXai = provider === "xai";
   const isKling = provider === "kling";
   const isOmni = provider === "omni";
-  // OpenRouter Seedance (2.5 / 2.0-fast): opciones desde la tabla compartida
+  // OpenRouter (Seedance, HappyWan): opciones desde la tabla compartida
   // con el backend (lib/openrouter-video-caps.ts), por model_id.
   const isSeedance = provider === "seedance";
   const seedanceCaps = isSeedance ? getOpenRouterModelCaps(modelId ?? "") : null;
@@ -247,6 +247,7 @@ export function VideoSettings({
               <span>{seedanceCaps.minDuration}s</span>
               <span>{seedanceCaps.maxDuration}s</span>
             </div>
+            <p className="text-xs text-muted-foreground">{describeOpenRouterPricing(modelId ?? "")}</p>
           </>
         ) : isKlingV26 ? (
           <div className="flex gap-2">
@@ -394,7 +395,9 @@ export function VideoSettings({
                 ? "Audio solo disponible en modo Pro (1080p) para Kling v2.6"
                 : isKling
                   ? "Kling genera audio nativo sincronizado (dialogos, efectos)"
-                  : "VEO genera audio nativo (dialogos, efectos, ambiente)"}
+                  : isSeedance
+                    ? "El modelo genera audio nativo (diálogos, efectos, ambiente)"
+                    : "VEO genera audio nativo (dialogos, efectos, ambiente)"}
           </p>
         </>
       )}

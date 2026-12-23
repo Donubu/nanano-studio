@@ -20,7 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Pencil, Trash2, Loader2, Image, AudioLines, Video, DollarSign, Sparkles, Clapperboard, Mic, Archive, FolderKanban } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, Image, AudioLines, Video, DollarSign, Sparkles, Clapperboard, Mic, Archive, Music, Star } from "lucide-react";
 
 interface Model {
   id: number;
@@ -36,6 +36,7 @@ interface Model {
   supports_image_generation: boolean;
   supports_video_generation: boolean;
   supports_audio_generation: boolean;
+  supports_music_generation: boolean;
   supports_reference_images: boolean;
   max_tokens: number;
   cost_input_per_million: number;
@@ -45,7 +46,8 @@ interface Model {
   cost_image_4k: number;
   cost_video_per_second: number;
   cost_audio_per_minute: number;
-  project_count: number;
+  generation_type: string;
+  is_default: boolean;
   created_at: string;
 }
 
@@ -67,6 +69,7 @@ export default function ModelsPage() {
     supports_image_generation: false,
     supports_video_generation: false,
     supports_audio_generation: false,
+    supports_music_generation: false,
     supports_reference_images: false,
     max_tokens: 8192,
     cost_input_per_million: 0,
@@ -114,6 +117,7 @@ export default function ModelsPage() {
       supports_image_generation: false,
       supports_video_generation: false,
       supports_audio_generation: false,
+    supports_music_generation: false,
       supports_reference_images: false,
       max_tokens: 8192,
       cost_input_per_million: 0,
@@ -141,6 +145,7 @@ export default function ModelsPage() {
       supports_image_generation: !!model.supports_image_generation,
       supports_video_generation: !!model.supports_video_generation,
       supports_audio_generation: !!model.supports_audio_generation,
+      supports_music_generation: !!model.supports_music_generation,
       supports_reference_images: !!model.supports_reference_images,
       max_tokens: model.max_tokens,
       cost_input_per_million: Number(model.cost_input_per_million) || 0,
@@ -258,15 +263,26 @@ export default function ModelsPage() {
 
   const toggleActive = async (model: Model) => {
     try {
-      await fetch(`/api/models/${model.id}`, {
+      const res = await fetch(`/api/models/${model.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ is_active: !model.is_active }),
       });
+      if (!res.ok) alert((await res.json()).error || "Error al cambiar el estado");
       fetchModels();
     } catch (err) {
       console.error("Error:", err);
     }
+  };
+
+  const makeDefault = async (model: Model) => {
+    const res = await fetch(`/api/models/${model.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_default: true }),
+    });
+    if (!res.ok) alert((await res.json()).error || "Error al cambiar el predeterminado");
+    fetchModels();
   };
 
   if (loading) {
@@ -283,7 +299,7 @@ export default function ModelsPage() {
         <div>
           <h1 className="text-2xl font-bold">Modelos</h1>
           <p className="text-muted-foreground">
-            Gestiona los modelos de IA disponibles
+            Todo modelo activo queda disponible en todos los proyectos. Los de OpenRouter, solo para los usuarios que tú habilites.
           </p>
         </div>
         <Button onClick={openCreateDialog} className="gap-2">
@@ -300,7 +316,7 @@ export default function ModelsPage() {
               <TableHead className="text-muted-foreground">Model ID</TableHead>
               <TableHead className="text-muted-foreground">Capacidades</TableHead>
               <TableHead className="text-muted-foreground">Max Tokens</TableHead>
-              <TableHead className="text-muted-foreground text-center">Proyectos</TableHead>
+              <TableHead className="text-muted-foreground text-center">Predeterminado</TableHead>
               <TableHead className="text-muted-foreground">Estado</TableHead>
               <TableHead className="w-[100px] text-muted-foreground">Acciones</TableHead>
             </TableRow>
@@ -370,7 +386,12 @@ export default function ModelsPage() {
                           <Mic className="h-3 w-3 text-violet-400" />
                         </span>
                       )}
-                      {!model.supports_images && !model.supports_audio && !model.supports_video && !model.supports_image_generation && !model.supports_video_generation && !model.supports_audio_generation && (
+                      {!!model.supports_music_generation && (
+                        <span title="Genera Música" className="p-1 rounded bg-teal-500/20">
+                          <Music className="h-3 w-3 text-teal-400" />
+                        </span>
+                      )}
+                      {!model.supports_music_generation && !model.supports_images && !model.supports_audio && !model.supports_video && !model.supports_image_generation && !model.supports_video_generation && !model.supports_audio_generation && (
                         <span className="text-xs text-muted-foreground">Solo texto</span>
                       )}
                     </div>
@@ -379,13 +400,16 @@ export default function ModelsPage() {
                     {model.max_tokens.toLocaleString()}
                   </TableCell>
                   <TableCell className="text-center">
-                    {model.project_count > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-sm">
-                        <FolderKanban className="h-3 w-3 text-muted-foreground" />
-                        {model.project_count}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground/50">—</span>
+                    {!!model.is_active && !model.is_obsolete && (
+                      <button
+                        onClick={() => !model.is_default && makeDefault(model)}
+                        title={model.is_default ? "Predeterminado de su tipo" : "Hacer predeterminado"}
+                        aria-pressed={!!model.is_default}
+                        className="rounded p-1 hover:bg-accent"
+                      >
+                        <Star className={`h-4 w-4 ${model.is_default ? "fill-brand text-brand" : "text-muted-foreground/40"}`} />
+                        <span className="sr-only">{model.is_default ? "Predeterminado" : "Hacer predeterminado"}</span>
+                      </button>
                     )}
                   </TableCell>
                   <TableCell>
@@ -554,7 +578,7 @@ export default function ModelsPage() {
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium">Generación (Output)</label>
-                <div className="flex gap-4">
+                <div className="flex flex-wrap gap-4">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -590,6 +614,18 @@ export default function ModelsPage() {
                     />
                     <Mic className="h-4 w-4 text-violet-400" />
                     <span className="text-sm">Genera Audio (TTS)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.supports_music_generation}
+                      onChange={(e) =>
+                        setFormData({ ...formData, supports_music_generation: e.target.checked })
+                      }
+                      className="w-4 h-4 rounded accent-primary"
+                    />
+                    <Music className="h-4 w-4 text-teal-400" />
+                    <span className="text-sm">Genera Música</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -745,9 +781,9 @@ export default function ModelsPage() {
             <DialogTitle>Marcar como Obsoleto</DialogTitle>
             <DialogDescription>
               Marcar <strong className="text-foreground">{obsoletingModel?.display_name}</strong> como obsoleto.
-              {obsoletingModel && obsoletingModel.project_count > 0 && (
+              {obsoletingModel && !!obsoletingModel.is_default && (
                 <span className="block mt-2 text-orange-400">
-                  Este modelo está asociado a {obsoletingModel.project_count} proyecto{obsoletingModel.project_count !== 1 ? "s" : ""}. Debes seleccionar un modelo de reemplazo.
+                  Es el predeterminado de su tipo. Debes elegir un reemplazo del mismo tipo.
                 </span>
               )}
             </DialogDescription>
@@ -760,7 +796,7 @@ export default function ModelsPage() {
             )}
             <div className="space-y-2">
               <label className="text-sm font-medium">
-                Modelo de reemplazo {obsoletingModel && obsoletingModel.project_count > 0 ? "*" : "(opcional)"}
+                Modelo de reemplazo {obsoletingModel && !!obsoletingModel.is_default ? "*" : "(opcional)"}
               </label>
               <select
                 value={replacementModelId ?? ""}
@@ -769,14 +805,14 @@ export default function ModelsPage() {
               >
                 <option value="">Sin reemplazo</option>
                 {models
-                  .filter(m => m.id !== obsoletingModel?.id && !m.is_obsolete && m.is_active)
+                  .filter(m => m.id !== obsoletingModel?.id && !m.is_obsolete && m.is_active && m.generation_type === obsoletingModel?.generation_type)
                   .map(m => (
                     <option key={m.id} value={m.id}>{m.display_name}</option>
                   ))
                 }
               </select>
               <p className="text-xs text-muted-foreground">
-                El modelo de reemplazo sustituirá al obsoleto en todos los proyectos donde esté configurado.
+                Si el obsoleto es el predeterminado, el reemplazo toma su lugar.
               </p>
             </div>
           </div>
@@ -790,7 +826,7 @@ export default function ModelsPage() {
             </Button>
             <Button
               onClick={handleMarkObsolete}
-              disabled={saving || (obsoletingModel != null && obsoletingModel.project_count > 0 && !replacementModelId)}
+              disabled={saving || (obsoletingModel != null && !!obsoletingModel.is_default && !replacementModelId)}
               className="bg-orange-500 hover:bg-orange-600"
             >
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

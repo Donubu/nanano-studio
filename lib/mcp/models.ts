@@ -21,7 +21,7 @@ export async function loadCatalog(): Promise<CatalogModel[]> {
 }
 
 export function pickModel(models: ProjectModels, type: GenType, query: string | undefined, catalog: CatalogModel[], notes: string[]): ModelOption {
-  if (!models[type].enabled) throw new AppError(`El proyecto no tiene habilitada la generación de ${type}. Un administrador la activa en la configuración del proyecto.`);
+  if (!models[type].enabled) throw new AppError(`No hay modelos activos para generar ${type}. Un administrador los activa en Administración → Modelos.`);
   const r = resolveModel(models[type].models, query, catalog);
   if ("error" in r) throw new AppError(r.error);
   if (r.note && !notes.includes(r.note)) notes.push(r.note);

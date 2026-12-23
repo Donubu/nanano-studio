@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { pickCatalogModel } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { z } from "zod";
 import { parseBody, getPagination, paginationMeta } from "@/lib/api-utils";
@@ -25,15 +26,6 @@ interface ConversationRow extends RowDataPacket {
   updated_at: Date;
   last_message: string | null;
   message_count: number;
-}
-
-interface ProjectModelRow extends RowDataPacket {
-  model_id: number;
-  is_default: number;
-}
-
-interface EnabledRow extends RowDataPacket {
-  is_enabled: number;
 }
 
 // GET - Listar conversaciones del usuario
@@ -163,91 +155,15 @@ export async function POST(request: NextRequest) {
 
     let model_id = providedModelId;
 
-    // Si hay proyecto, obtener modelo desde la configuracion del proyecto
+    // Con proyecto, el modelo sale de la lista global (elegido → predeterminado).
+    // Canvas parte con uno de texto y Estudio ("full") con uno de imagen.
     if (project_id) {
-      // For "full" type, check that both image AND video are enabled, use image models
-      if (generation_type === "full" || generation_type === "canvas") {
-        const [imgCheck] = await pool.execute<EnabledRow[]>(
-          `SELECT is_enabled FROM project_generation_config WHERE project_id = ? AND generation_type = 'image'`,
-          [project_id]
-        );
-        const [vidCheck] = await pool.execute<EnabledRow[]>(
-          `SELECT is_enabled FROM project_generation_config WHERE project_id = ? AND generation_type = 'video'`,
-          [project_id]
-        );
-        const requiredTypes = generation_type === "canvas" ? "texto, imagen y video" : "imagen y video";
-        if (!imgCheck[0]?.is_enabled || !vidCheck[0]?.is_enabled) {
-          return NextResponse.json(
-            { error: `El tipo '${generation_type}' requiere que ${requiredTypes} estén habilitados` },
-            { status: 400 }
-          );
-        }
-        if (generation_type === "canvas") {
-          const [txtCheck] = await pool.execute<EnabledRow[]>(
-            `SELECT is_enabled FROM project_generation_config WHERE project_id = ? AND generation_type = 'text'`,
-            [project_id]
-          );
-          if (!txtCheck[0]?.is_enabled) {
-            return NextResponse.json(
-              { error: `El tipo 'canvas' requiere que texto, imagen y video estén habilitados` },
-              { status: 400 }
-            );
-          }
-        }
-        // Use text models for canvas, image models for full
-        const modelType = generation_type === "canvas" ? "text" : "image";
-        const [projectModels] = await pool.execute<ProjectModelRow[]>(
-          `SELECT model_id, is_default FROM project_generation_models
-           WHERE project_id = ? AND generation_type = ?
-           ORDER BY sort_order ASC`,
-          [project_id, modelType]
-        );
-        if (projectModels.length === 0) {
-          return NextResponse.json(
-            { error: `No hay modelos de ${modelType} configurados para este proyecto` },
-            { status: 400 }
-          );
-        }
-        const chosen = projectModels.find(m => selected_model_id && m.model_id === selected_model_id)
-          || projectModels.find(m => m.is_default)
-          || projectModels[0];
-        model_id = chosen.model_id;
-      } else {
-      // Verificar que el tipo esta habilitado para el proyecto
-      const [enabledCheck] = await pool.execute<EnabledRow[]>(
-        `SELECT is_enabled FROM project_generation_config WHERE project_id = ? AND generation_type = ?`,
-        [project_id, generation_type]
-      );
-
-      if (enabledCheck.length === 0 || !enabledCheck[0].is_enabled) {
-        return NextResponse.json(
-          { error: `El tipo de generacion '${generation_type}' no esta habilitado para este proyecto` },
-          { status: 400 }
-        );
+      const modelType = generation_type === "canvas" ? "text" : generation_type === "full" ? "image" : generation_type;
+      const chosen = await pickCatalogModel(modelType, selected_model_id);
+      if (!chosen) {
+        return NextResponse.json({ error: `No hay modelos activos para '${modelType}'` }, { status: 400 });
       }
-
-      // Obtener modelos asignados al proyecto para este tipo
-      const [projectModels] = await pool.execute<ProjectModelRow[]>(
-        `SELECT model_id, is_default FROM project_generation_models
-         WHERE project_id = ? AND generation_type = ?
-         ORDER BY sort_order ASC`,
-        [project_id, generation_type]
-      );
-
-      if (projectModels.length === 0) {
-        return NextResponse.json(
-          { error: `No hay modelos configurados para '${generation_type}' en este proyecto` },
-          { status: 400 }
-        );
-      }
-
-      // Pick model: selected_model_id > default > first
-      const chosen = projectModels.find(m => selected_model_id && m.model_id === selected_model_id)
-        || projectModels.find(m => m.is_default)
-        || projectModels[0];
-
-      model_id = chosen.model_id;
-      }
+      model_id = chosen;
     } else if (!model_id) {
       // Si no hay proyecto ni model_id, es error
       return NextResponse.json(

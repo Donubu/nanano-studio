@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { generateVideo, isVideoConfigured, VideoGenerationConfig, VideoInput, VideoGenerationProgress } from "@/lib/google-ai-video";
 import { generateXaiVideo, isXaiVideoConfigured, XaiVideoConfig, validateXaiVideoConfig } from "@/lib/xai-video";
@@ -218,7 +219,7 @@ export async function POST(
         let generationModelDbId: number | undefined;
 
         try {
-          // Resolver el modelo desde project_generation_models (selected_model_id → default → primero)
+          // Resolver el modelo desde la lista global (lib/model-catalog.ts) (selected_model_id → default → primero)
           let effectiveModelId = conversation.model_model_id;
           let effectiveModelDbId = conversation.model_id;
           let effectiveBackend = conversation.model_api_backend || undefined;
@@ -234,12 +235,11 @@ export async function POST(
                 m.model_id as model_model_id,
                 m.api_backend as model_api_backend,
                 m.cost_video_per_second
-              FROM project_generation_models pgm
+              FROM ${MODEL_CATALOG_SQL} pgm
               JOIN models m ON pgm.model_id = m.id
-              JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-              WHERE pgm.project_id = ? AND pgm.generation_type = ? AND pgc.is_enabled = 1
+              WHERE pgm.generation_type = ?
               ORDER BY pgm.sort_order ASC
-            `, [conversation.project_id, generationType]);
+            `, [generationType]);
 
             if (projectModels.length > 0) {
               const chosen = projectModels.find((m: RowDataPacket) => selected_model_id && m.model_id === selected_model_id)
@@ -617,7 +617,7 @@ export async function POST(
             generatedSeed = 0; // xAI does not support seeds
 
           } else if (isOpenRouterProvider) {
-            // ===== OpenRouter (Seedance 2.5 / 2.0-fast) =====
+            // ===== OpenRouter (Seedance, HappyWan) =====
             // Seedance (Dreamina) exige seed int32: "must be less than or equal
             // to 2147483647". Un seed explícito fuera de rango se reduce con
             // módulo (determinista) en la lib; aquí generamos dentro del rango.

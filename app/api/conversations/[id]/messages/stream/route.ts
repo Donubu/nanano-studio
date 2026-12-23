@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sendMessageStream, sendMessage, ChatMessage, isConfigured, Labels, GeneratedImage, GroundingData, generateConversationTitle, AttachedFile } from "@/lib/google-ai";
 import { uploadToS3, generateFileName, isS3Configured } from "@/lib/s3";
@@ -243,7 +244,7 @@ export async function POST(
           let effectiveModelDbId = conversation.model_id; // Track the DB id for cost lookup
           let effectiveBackend = conversation.model_api_backend || undefined;
 
-          // Resolver el modelo desde project_generation_models (selected_model_id → default → primero)
+          // Resolver el modelo desde la lista global (lib/model-catalog.ts) (selected_model_id → default → primero)
           // Use generation_type_override if provided (e.g., when video conversation is in image mode)
           // Canvas/full types resolve to "text" for model lookup in stream endpoint
           const rawGenType = generation_type_override || conversation.generation_type || "text";
@@ -277,12 +278,11 @@ export async function POST(
                 m.cost_image_2k,
                 m.cost_image_4k,
                 m.cost_video_per_second
-              FROM project_generation_models pgm
+              FROM ${MODEL_CATALOG_SQL} pgm
               JOIN models m ON pgm.model_id = m.id
-              JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-              WHERE pgm.project_id = ? AND pgm.generation_type = ? AND pgc.is_enabled = 1
+              WHERE pgm.generation_type = ?
               ORDER BY pgm.sort_order ASC
-            `, [conversation.project_id, generationType]);
+            `, [generationType]);
 
             if (projectModels.length > 0) {
               // Pick model: selected_model_id > default > first

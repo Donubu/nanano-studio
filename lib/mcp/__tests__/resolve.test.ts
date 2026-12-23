@@ -31,10 +31,10 @@ describe("resolveModel", () => {
   });
   it("no cambia de modelo si el reemplazo no está habilitado", () => {
     const r = resolveModel([nb, pro], "nano banana 2", catalog);
-    expect((r as { error: string }).error).toContain("Nano Banana 3, que no está habilitado");
+    expect((r as { error: string }).error).toContain("Nano Banana 3, que no tienes disponible");
   });
   it("explica un modelo no habilitado, ambiguo o desconocido", () => {
-    expect((resolveModel(enabled, "Imagen 4 Ultra", catalog) as { error: string }).error).toContain("no está habilitado");
+    expect((resolveModel(enabled, "Imagen 4 Ultra", catalog) as { error: string }).error).toContain("no lo tienes disponible");
     expect((resolveModel(enabled, "banana", catalog) as { error: string }).error).toContain("más de un modelo");
     expect((resolveModel(enabled, "dall-e", catalog) as { error: string }).error).toContain("No encontré");
   });

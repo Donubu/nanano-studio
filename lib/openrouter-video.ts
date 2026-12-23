@@ -5,18 +5,16 @@
  * Submit response:  { id, polling_url }
  * Poll response:    { status, unsigned_urls?, error? }
  *
- * Currently used for ByteDance Seedance 2.5 and 2.0-fast (2.0 retired; kept
- * in the caps table for historical cost recalculation). Other OpenRouter video
- * models with the same submit/poll shape plug in by adding an entry to
- * OPENROUTER_MODEL_CAPS.
+ * Modelos: ByteDance Seedance 2.6 / 2.5 / 2.0-fast y Alibaba HappyWan / HappyWan
+ * Prime (2.0 está retirado; sigue en la tabla para recalcular costos). Otro
+ * modelo con la misma forma se suma con una entrada en OPENROUTER_MODEL_CAPS.
  *
- * Pricing for Seedance follows tokens = (w * h * d * 24) / 1024, multiplied
- * by the per-token rate. We compute it locally and return it via
- * GeneratedVideo.actualCost so the route can persist the precise number.
+ * El costo sale de lo que informa OpenRouter y, si no viene, de la tabla de
+ * precios (por token o por segundo). Va en GeneratedVideo.actualCost.
  */
 
 import { GeneratedVideo, VideoGenerationProgress, ReferenceImageInput } from "./google-ai-video";
-import { getOpenRouterModelCaps, resolveOpenRouterDimensions, computeSeedanceCost } from "./openrouter-video-caps";
+import { getOpenRouterModelCaps, resolveOpenRouterDimensions, estimateOpenRouterVideoCost } from "./openrouter-video-caps";
 
 const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
@@ -104,7 +102,6 @@ export {
   DEFAULT_OPENROUTER_MODEL_ID,
   getOpenRouterModelCaps,
   resolveOpenRouterDimensions,
-  computeSeedanceCost,
   estimateOpenRouterVideoCost,
 } from "./openrouter-video-caps";
 export type { OpenRouterModelCaps } from "./openrouter-video-caps";
@@ -151,11 +148,11 @@ export function describeOpenRouterSubmitError(status: number, rawText: string, r
     const names = idx.length > 0 && idx.every((n) => n <= referenceCount)
       ? idx.map((n) => `@ref${n}`).join(", ")
       : idx.length > 0 ? `imagen ${idx.join(", ")}` : "alguna imagen de entrada";
-    friendly = `Seedance rechazó ${names}: parece contener una persona real y el modelo no acepta rostros reales en las imágenes de entrada. Usa un retrato generado por IA como referencia, o cambia a Omni / Kling para personas reales.`;
+    friendly = `El modelo rechazó ${names}: parece contener una persona real y no acepta rostros reales en las imágenes de entrada. Usa un retrato generado por IA como referencia, o cambia a Omni / Kling para personas reales.`;
   } else if (/TaskTypeConstraint|ratio specified/i.test(rawText)) {
     friendly = "Con first/last frame la proporción la define la imagen; el sistema no debería mandar aspect_ratio. Reintenta; si persiste, avísale al administrador.";
   } else if (/seed specified/i.test(rawText)) {
-    friendly = "El seed está fuera del rango que acepta Seedance (máx. 2147483647). Reintenta sin seed o con uno menor.";
+    friendly = "El seed está fuera del rango que acepta el modelo (máx. 2147483647). Reintenta sin seed o con uno menor.";
   } else if (/SensitiveContent|content policy|moderation/i.test(rawText)) {
     friendly = "El proveedor rechazó la solicitud por moderación de contenido (prompt o imágenes). Ajusta el prompt o las imágenes.";
   } else if (status === 429) {
@@ -181,22 +178,22 @@ export function normalizeOpenRouterSeed(seed: number): number {
 }
 
 // ============================================
-// PROMPT: @refN → @ImageN
+// PROMPT: @refN → marcador nativo del modelo
 // ============================================
 
 /**
- * Seedance addresses reference assets natively as `@Image1`, `@Image2`… in
- * the order of `input_references`. Our UIs (canvas node, full mode) expose the
- * same slots as `@ref1`, `@ref2`… (1-based, already sorted by priority), so we
- * translate the mentions here. Mentions pointing past the last attached
- * reference are left untouched (the model will just read them as text).
+ * Las interfaces (canvas, Estudio) nombran las referencias @ref1, @ref2… en el
+ * mismo orden de `input_references`. Cada modelo las llama distinto (Seedance
+ * `@Image1`, HappyWan `Image 1`), así que se traducen aquí. Una mención que
+ * apunta más allá de la última referencia queda como texto.
  */
-export function translateRefMentionsForSeedance(prompt: string, referenceCount: number): string {
+export function translateRefMentions(prompt: string, referenceCount: number, modelId: string): string {
   if (referenceCount <= 0) return prompt;
+  const { refMention } = getOpenRouterModelCaps(modelId);
   return prompt.replace(/@ref\s?(\d+)\b/gi, (match, num: string) => {
     const n = Number(num);
     if (n < 1 || n > referenceCount) return match;
-    return `@Image${n}`;
+    return refMention(n);
   });
 }
 
@@ -220,15 +217,13 @@ export async function generateOpenRouterVideo(
 
   const caps = getOpenRouterModelCaps(modelId);
 
-  // Cap references to what the model accepts and translate @refN mentions to
-  // Seedance's native @ImageN addressing (same order as input_references).
   const references = (imageInputs?.referenceImages ?? []).slice(0, caps.maxReferenceImages);
   if ((imageInputs?.referenceImages?.length ?? 0) > references.length) {
     console.warn(`[OpenRouter Video] ${imageInputs!.referenceImages!.length} references received, capped to ${references.length} for ${modelId}`);
   }
-  const effectivePrompt = translateRefMentionsForSeedance(prompt, references.length);
+  const effectivePrompt = translateRefMentions(prompt, references.length, modelId);
 
-  const [width, height] = resolveOpenRouterDimensions(modelId, config.resolution, config.aspectRatio);
+  const size = resolveOpenRouterDimensions(modelId, config.resolution, config.aspectRatio)?.join("x");
 
   // Con first/last frame, Seedance deriva la proporción de la imagen y
   // rechaza aspect_ratio/size ("InvalidParameter.TaskTypeConstraint: the
@@ -244,7 +239,7 @@ export async function generateOpenRouterVideo(
   if (!hasFrameImages) {
     requestBody.aspect_ratio = config.aspectRatio;
     // Explicit canonical size so the billed pixels match our cost estimate.
-    requestBody.size = `${width}x${height}`;
+    if (size) requestBody.size = size;
   }
   if (typeof config.seed === "number" && Number.isFinite(config.seed)) {
     requestBody.seed = normalizeOpenRouterSeed(config.seed);
@@ -282,7 +277,7 @@ export async function generateOpenRouterVideo(
   }
 
   console.log("[OpenRouter Video] Submit body keys:", Object.keys(requestBody).join(", "),
-    `| size=${width}x${height} duration=${config.duration}s refs=${references.length}`);
+    `| size=${size ?? config.resolution} duration=${config.duration}s refs=${references.length}`);
 
   onProgress?.({
     status: "processing",
@@ -434,8 +429,7 @@ async function pollAndDownloadOpenRouterVideo(
   const arrayBuffer = await videoResponse.arrayBuffer();
   const videoData = Buffer.from(arrayBuffer);
 
-  const [width, height] = resolveOpenRouterDimensions(modelId, config.resolution, config.aspectRatio);
-  const computedCost = computeSeedanceCost(modelId, width, height, config.duration);
+  const computedCost = estimateOpenRouterVideoCost(modelId, config.resolution, config.aspectRatio, config.duration);
   const actualCost = typeof reportedUsageCost === "number" ? reportedUsageCost : computedCost;
 
   onProgress?.({

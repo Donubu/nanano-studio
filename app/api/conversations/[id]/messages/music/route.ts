@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { closeController } from "@/lib/sse-close";
 import {
@@ -112,19 +113,18 @@ export async function POST(
       });
     }
 
-    // Modelo: el predeterminado de música del proyecto; sin proyecto, el de la conversación
+    // Modelo: el predeterminado de música; sin proyecto, el de la conversación
     let musicModelId = conversation.model_model_id;
 
     if (conversation.project_id) {
       const [projectModels] = await pool.execute<RowDataPacket[]>(`
         SELECT m.model_id
-        FROM project_generation_models pgm
+        FROM ${MODEL_CATALOG_SQL} pgm
         JOIN models m ON pgm.model_id = m.id
-        JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-        WHERE pgm.project_id = ? AND pgm.generation_type = 'music' AND pgc.is_enabled = 1
+        WHERE pgm.generation_type = 'music'
         ORDER BY pgm.is_default DESC, pgm.sort_order ASC
         LIMIT 1
-      `, [conversation.project_id]);
+      `);
 
       if (projectModels.length > 0) musicModelId = projectModels[0].model_id;
     }

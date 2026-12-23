@@ -2,29 +2,18 @@
 
 import {useState, useEffect, useRef, useCallback} from "react";
 import { getOpenRouterModelCaps } from "@/lib/openrouter-video-caps";
-import {useSession, signOut} from "next-auth/react";
-import {useTheme} from "next-themes";
+import {useSession} from "next-auth/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {cn, formatDateLocal, formatDateTimeLocal} from "@/lib/utils";
+import {cn, formatDateTimeLocal} from "@/lib/utils";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
-import {Badge} from "@/components/ui/badge";
 import {Avatar, AvatarFallback, AvatarImage} from "@/components/ui/avatar";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
     Plus,
     MessageSquare,
     ChevronDown,
     ChevronRight,
-    Settings,
-    LogOut, Plug,
     Archive,
     Loader2,
     PanelLeftClose,
@@ -32,28 +21,19 @@ import {
     PanelLeft,
     PanelRight,
     Sparkles,
-    FolderKanban,
-    Folder,
-    LayoutDashboard,
     SlidersHorizontal,
     ImageIcon,
     Lock,
-    Sun,
-    Moon,
-    Monitor,
     Video,
     HelpCircle,
     Mic,
     Star,
-    Pin,
     Dices,
     X,
     Download,
     EyeOff,
-    Calculator,
     AudioLines,
     RotateCcw,
-    Building2,
     ChevronLeft,
     Globe,
     ExternalLink,
@@ -72,7 +52,6 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
-import Link from "next/link";
 import {ConversationTabs, Tab} from "./conversation-tabs";
 import {MessageContent} from "./message-content";
 import {MessageInput, AttachedFile, PreselectedImage} from "./message-input";
@@ -106,6 +85,11 @@ import {FullModeWorkspace} from "./full-mode-workspace";
 import {CanvasWorkspace} from "@/components/canvas/canvas-workspace";
 import { supportsTextThinking } from "@/lib/text-thinking";
 import { isNanoBananaModelId } from "@/lib/image-model-family";
+import {TopNav} from "@/components/studio/top-nav";
+import {HomeView} from "@/components/studio/home-view";
+import {ClientView} from "@/components/studio/client-view";
+import {ProjectView} from "@/components/studio/project-view";
+import type {CreateRequest, HomeScreen, RecentWork, StudioProject} from "@/components/studio/types";
 
 // Helper function to get the icon for a conversation based on its generation type
 function getConversationIcon(generationType: string | undefined, className: string) {
@@ -286,18 +270,29 @@ function nextTempId(): number { return _tempIdCounter--; }
 
 export function ChatInterface() {
     const {data: session} = useSession();
-    const {theme, setTheme} = useTheme();
     const navigation = useNavigation();
     const [mounted, setMounted] = useState(false);
     const [clients, setClients] = useState<ClientItem[]>([]);
     const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
     const [projectModels, setProjectModels] = useState<ProjectModel[]>([]);
     const [projects, setProjects] = useState<Project[]>([]);
-    const [favoriteProjects, setFavoriteProjects] = useState<FavoriteProject[]>([]);
+    const [, setFavoriteProjects] = useState<FavoriteProject[]>([]);
     const [favoriteProjectIds, setFavoriteProjectIds] = useState<Set<number>>(new Set());
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
-    const [showArchived, setShowArchived] = useState(false);
+    // Todos los proyectos visibles (Inicio, Proyectos y selector del menú).
+    const [allProjects, setAllProjects] = useState<StudioProject[]>([]);
+    const [allProjectsLoading, setAllProjectsLoading] = useState(true);
+    // Pantalla cuando no hay cliente ni proyecto abierto.
+    const [homeScreen, setHomeScreen] = useState<HomeScreen>("inicio");
+    // Pedido del compositor de Inicio en camino a enviarse (ver el efecto "launch").
+    const [launch, setLaunch] = useState<(CreateRequest & { tabId?: number }) | null>(null);
+    const launchTries = useRef(0);
+    // Trabajo por abrir apenas cargue su proyecto.
+    const [pendingWork, setPendingWork] = useState<{ projectId: number; conversationId: number } | null>(null);
+    // De qué proyecto son `conversations` y `generationConfig` (cargan aparte).
+    const [conversationsProjectId, setConversationsProjectId] = useState<number | null>(null);
+    const [configProjectId, setConfigProjectId] = useState<number | null>(null);
     const [loadingArchived, setLoadingArchived] = useState(false);
 
     // Tab system
@@ -679,7 +674,9 @@ export function ChatInterface() {
     }, [selectedClientId, clients, navigation.clientSlug, navigation.setClientSlug, navigation.initialState]);
 
     // Update navigation projectSlug when project changes
+    const projectOpened = useRef(false);
     useEffect(() => {
+        if (selectedProjectId) projectOpened.current = true;
         if (selectedProjectId && projects.length > 0) {
             const project = projects.find(p => p.id === selectedProjectId);
             if (project) {
@@ -688,10 +685,15 @@ export function ChatInterface() {
                     navigation.setProjectSlug(newSlug);
                 }
             }
-        } else if (!selectedProjectId && navigation.projectSlug) {
+        } else if (
+            !selectedProjectId &&
+            navigation.projectSlug &&
+            // No borrar la URL de un deep link antes de que se abra su proyecto.
+            (projectOpened.current || !navigation.initialState?.projectSlug)
+        ) {
             navigation.setProjectSlug(null);
         }
-    }, [selectedProjectId, projects, navigation.projectSlug, navigation.setProjectSlug]);
+    }, [selectedProjectId, projects, navigation.projectSlug, navigation.setProjectSlug, navigation.initialState]);
 
     // Handle browser back/forward navigation for client changes
     useEffect(() => {
@@ -715,14 +717,18 @@ export function ChatInterface() {
             if (newSlug === null) {
                 setSelectedProjectId(null);
             } else {
-                const matchingProject = projects.find(p => generateSlug(p.title) === newSlug);
+                // Desde Inicio `projects` (los del cliente abierto) está vacío: se
+                // busca entre todos, con el cliente que trae la URL.
+                const clientSlug = window.location.pathname.split("/")[1];
+                const matchingProject = projects.find(p => generateSlug(p.title) === newSlug)
+                    ?? allProjects.find(p => generateSlug(p.title) === newSlug && generateSlug(p.client_name ?? "") === clientSlug);
                 if (matchingProject) {
                     setSelectedProjectId(matchingProject.id);
                 }
             }
         });
         return unsubscribe;
-    }, [projects, navigation.onProjectChange]);
+    }, [projects, allProjects, navigation.onProjectChange]);
 
     // Handle deep linking - open gallery or conversation based on URL
     const deepLinkHandled = useRef(false);
@@ -826,7 +832,6 @@ export function ChatInterface() {
         if (conversations.length > 0 && openTabs.length === 0) {
             tabsRestoredRef.current = true;
             const savedTabs = localStorage.getItem(STORAGE_KEY_TABS);
-            const savedActiveTab = localStorage.getItem(STORAGE_KEY_ACTIVE_TAB);
 
             if (savedTabs) {
                 try {
@@ -850,23 +855,14 @@ export function ChatInterface() {
                         }
                     });
 
-                    if (restoredTabs.length > 0) {
-                        setOpenTabs(restoredTabs);
-                        setTabConversations(restoredConversations);
-
-                        // Restore active tab
-                        if (savedActiveTab) {
-                            const activeConvId = Number(savedActiveTab);
-                            const activeTab = restoredTabs.find((t) => t.conversationId === activeConvId);
-                            if (activeTab) {
-                                setActiveTabId(activeTab.id);
-                            } else {
-                                setActiveTabId(restoredTabs[0].id);
-                            }
-                        } else {
-                            setActiveTabId(restoredTabs[0].id);
-                        }
-                    }
+                    // Se reabren sin activarlas: al entrar a un proyecto se ve su
+                    // pantalla. La de la URL la activa el deep link, que puede
+                    // haberla abierto en esta misma pasada (por eso se fusiona).
+                    setOpenTabs((prev) => {
+                        const already = new Set(prev.map((t) => t.conversationId));
+                        return [...restoredTabs.filter((t) => !already.has(t.conversationId)), ...prev];
+                    });
+                    setTabConversations((prev) => ({...restoredConversations, ...prev}));
                 } catch (e) {
                     console.error("Error restoring tabs:", e);
                 }
@@ -979,6 +975,17 @@ export function ChatInterface() {
         }
     }, [selectedClientId]);
 
+    const fetchAllProjects = useCallback(async () => {
+        try {
+            const res = await fetch("/api/projects");
+            if (res.ok) setAllProjects(await res.json());
+        } catch (err) {
+            console.error("Error fetching all projects:", err);
+        } finally {
+            setAllProjectsLoading(false);
+        }
+    }, []);
+
     const fetchProjectUsage = useCallback(async (projectId: number) => {
         try {
             const res = await fetch(`/api/projects/${projectId}/usage`);
@@ -1069,6 +1076,7 @@ export function ChatInterface() {
                 }
 
                 setGenerationConfig(configArray);
+                setConfigProjectId(projectId);
                 // Auto-select default type: prefer "full" (Estudio) if available, otherwise first enabled
                 const fullConfig = configArray.find((c) => c.generation_type === "full" && c.is_enabled);
                 const firstEnabled = fullConfig || configArray.find((c) => c.is_enabled);
@@ -1103,6 +1111,7 @@ export function ChatInterface() {
                         : conv
                 );
                 setConversations(mapped);
+                setConversationsProjectId(selectedProjectId);
             }
         } catch (err) {
             console.error("Error fetching conversations:", err);
@@ -1233,7 +1242,8 @@ export function ChatInterface() {
     useEffect(() => {
         fetchClients();
         fetchFavoriteProjects();
-    }, [fetchClients, fetchFavoriteProjects]);
+        fetchAllProjects();
+    }, [fetchClients, fetchFavoriteProjects, fetchAllProjects]);
 
     // Fetch projects when client changes
     useEffect(() => {
@@ -1301,14 +1311,12 @@ export function ChatInterface() {
                 setArchivedConversations([]);
             }
             prevProjectIdRef.current = selectedProjectId;
-            setShowArchived(false);
             // Reset selected models for all tabs
             setTabSelectedModelId({});
         } else {
             setProjectModels([]);
             setSelectedModelId(null);
             setArchivedConversations([]);
-            setShowArchived(false);
             setProjectUsage(null);
             setProjectStats(null);
             setGenerationConfig([]);
@@ -1736,7 +1744,7 @@ export function ChatInterface() {
         });
     };
 
-    const handleNewTab = async (overrideModelId?: number, overrideType?: GenerationType) => {
+    const handleNewTab = async (overrideModelId?: number, overrideType?: GenerationType): Promise<number | undefined> => {
         if (!selectedProjectId) return;
 
         const effectiveType = overrideType || newConversationType;
@@ -1814,6 +1822,7 @@ export function ChatInterface() {
         if (overrideModelId) {
             setSelectedModelId(overrideModelId);
         }
+        return tabId;
     };
 
     const handleOpenGallery = (skipNavigation = false) => {
@@ -1963,7 +1972,7 @@ export function ChatInterface() {
                 }
                 fetchConversations();
                 // Refrescar archivadas si están visibles
-                if (showArchived) {
+                if (archivedConversations.length > 0) {
                     fetchArchivedConversations();
                 }
             }
@@ -3439,6 +3448,201 @@ export function ChatInterface() {
 
     const selectedProjectModel = projectModels.find((m) => m.model_id === selectedModelId);
 
+    // ---- Navegación del menú superior ----
+    const goHome = (screen: HomeScreen) => {
+        const atRoot = window.location.pathname === "/";
+        fromUrlHandled.current = true; // el usuario ya navegó: manda él, no la URL inicial
+        setPendingWork(null);
+        setActiveTabId(null);
+        setSelectedProjectId(null);
+        setSelectedClientId(null);
+        // Entre pantallas de "/" la URL no cambia: la pantalla va en el historial
+        // para que Atrás vuelva a la anterior.
+        if (atRoot && screen !== homeScreen) window.history.pushState({...window.history.state, homeScreen: screen}, "");
+        setHomeScreen(screen);
+        fetchAllProjects();
+    };
+    const goClient = (clientId: number) => {
+        fromUrlHandled.current = projectOpened.current = true;
+        setActiveTabId(null);
+        setSelectedProjectId(null);
+        setSelectedClientId(clientId);
+    };
+    const openProject = (project: StudioProject) => {
+        if (project.id === selectedProjectId) {
+            showProjectPage();
+            return;
+        }
+        fromUrlHandled.current = projectOpened.current = true;
+        setActiveTabId(null);
+        setSelectedClientId(project.client_id);
+        setSelectedProjectId(project.id);
+    };
+    // Pantalla del proyecto, con las pestañas abiertas; Atrás vuelve a la que estaba.
+    const showProjectPage = () => {
+        if (activeTabId === null) return;
+        const previous = activeTabId;
+        setActiveTabId(null);
+        if (navigation.clientSlug && navigation.projectSlug) {
+            navigation.push(`/${navigation.clientSlug}/${navigation.projectSlug}`, () => {
+                if (openTabsRef.current.some((t) => t.id === previous)) setActiveTabId(previous);
+            });
+        }
+    };
+    const openWork = (work: RecentWork) => {
+        const project = allProjects.find((p) => p.id === work.project_id);
+        if (!project) return;
+        openProject(project);
+        setPendingWork({projectId: work.project_id, conversationId: work.id});
+    };
+    const startCreate = (request: CreateRequest) => {
+        launchTries.current = 0;
+        openProject(request.project);
+        setLaunch(request);
+    };
+
+    const openTabsRef = useRef(openTabs);
+    useEffect(() => {
+        openTabsRef.current = openTabs;
+    }, [openTabs]);
+
+    // La pantalla de "/" se guarda en su entrada del historial (Atrás / Adelante).
+    useEffect(() => {
+        if (window.location.pathname === "/" && !selectedClientId && !selectedProjectId && window.history.state?.homeScreen !== homeScreen) {
+            window.history.replaceState({...window.history.state, homeScreen}, "");
+        }
+    }, [homeScreen, selectedClientId, selectedProjectId, navigation.clientSlug]);
+    useEffect(() => {
+        const onPopState = () => {
+            if (window.location.pathname === "/") setHomeScreen(window.history.state?.homeScreen ?? "inicio");
+        };
+        window.addEventListener("popstate", onPopState);
+        return () => window.removeEventListener("popstate", onPopState);
+    }, []);
+
+    // Abre el trabajo elegido en Inicio cuando su proyecto terminó de cargar.
+    useEffect(() => {
+        if (!pendingWork || selectedProjectId !== pendingWork.projectId || conversationsProjectId !== pendingWork.projectId) return;
+        // Sin el slug del proyecto en la URL no se podría escribir la del trabajo.
+        if (selectedClientId && !navigation.projectSlug) return;
+        const conv = conversations.find((c) => c.id === pendingWork.conversationId);
+        setPendingWork(null);
+        if (conv) openConversationInTab(conv);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pendingWork, selectedProjectId, selectedClientId, conversationsProjectId, conversations, navigation.projectSlug]);
+
+    // "Generar" desde Inicio: abre el proyecto, crea la pestaña del tipo pedido,
+    // deja las opciones elegidas en el estado y recién ahí envía con las mismas
+    // funciones que usa la conversación. Corre en cada render mientras hay un
+    // pedido porque avanza de a un paso: cada cambio de estado gatilla el siguiente.
+    useEffect(() => {
+        if (!launch || selectedProjectId !== launch.project.id || configProjectId !== launch.project.id || conversationsProjectId !== launch.project.id) return;
+
+        if (launch.tabId === undefined) {
+            const {type, modelId} = launch;
+            const pending = launch;
+            setLaunch({...pending, tabId: -1});
+            void handleNewTab(modelId, type).then((tabId) => {
+                if (tabId === undefined) {
+                    alert("El proyecto ya no tiene habilitado ese tipo de generación.");
+                    setLaunch(null);
+                } else setLaunch({...pending, tabId});
+            });
+            return;
+        }
+        if (launch.tabId === -1 || activeTabId !== launch.tabId) return;
+
+        const engine = launch.type === "audio_hd" ? "chirp" : "gemini";
+        const steps: [boolean, () => void][] = [
+            [newConversationType === launch.type, () => setNewConversationType(launch.type)],
+            [selectedConfigModelId === launch.modelId, () => setSelectedConfigModelId(launch.modelId)],
+            [systemInstruction === "", () => setSystemInstruction("")],
+        ];
+        if (launch.type === "image") {
+            steps.push(
+                [imageAspectRatio === launch.aspectRatio, () => setImageAspectRatio(launch.aspectRatio!)],
+                [imageSize === launch.size, () => setImageSize(launch.size!)],
+                [numberOfImages === launch.count, () => setNumberOfImages(launch.count!)],
+            );
+        } else if (launch.type === "video") {
+            steps.push(
+                [videoAspectRatio === launch.aspectRatio, () => setVideoAspectRatio(launch.aspectRatio as VideoAspectRatio)],
+                [videoDuration === launch.duration, () => setVideoDuration(launch.duration as VideoDuration)],
+                [videoResolution === launch.resolution, () => setVideoResolution(launch.resolution as VideoResolution)],
+                [videoNegativePrompt === "", () => setVideoNegativePrompt("")],
+            );
+        } else if (launch.type === "music") {
+            const wanted = {...DEFAULT_MUSIC_SETTINGS, prompts: [{text: launch.prompt, weight: 1}], duration: launch.duration!};
+            steps.push([musicSettings.prompts[0]?.text === launch.prompt && musicSettings.duration === launch.duration, () => setMusicSettings(wanted)]);
+        } else if (launch.type === "audio" || launch.type === "audio_hd") {
+            steps.push(
+                [audioTTSEngine === engine, () => setAudioTTSEngine(engine)],
+                [!audioMultiSpeaker, () => setAudioMultiSpeaker(false)],
+                [audioVoiceId === launch.voiceId, () => setAudioVoiceId(launch.voiceId as AudioVoiceId)],
+                [audioStylePrompt === "", () => setAudioStylePrompt("")],
+            );
+        }
+        const missing = steps.filter(([done]) => !done);
+        if (missing.length > 0) {
+            // Algún efecto insiste en otro valor: no se envía algo distinto a lo
+            // pedido; el texto queda en la conversación para revisarlo.
+            if (++launchTries.current > 5) {
+                setReusePrompt(launch.prompt);
+                setLaunch(null);
+                return;
+            }
+            missing.forEach(([, apply]) => apply());
+            return;
+        }
+
+        const {type, prompt, files, modelId} = launch;
+        setLaunch(null);
+        if (type === "image") {
+            const modelKey = imageTypeConfig?.models.find((m) => m.id === modelId)?.model_id ?? "";
+            void sendMessage(prompt, files, undefined, {
+                aspectRatio: launch.aspectRatio!,
+                size: launch.size!,
+                isImagen4: ["imagen-4", "grok-imagine-image", "kling-omni-image"].some((k) => modelKey.includes(k)),
+                numberOfImages: launch.count,
+                supportsMultiImage: isNanoBananaModelId(modelKey),
+            });
+        } else if (type === "video") {
+            void sendVideoMessage(prompt, undefined, undefined, 1, {firstFrame: files[0]?.dataUrl ?? null, lastFrame: null});
+        } else if (type === "music") {
+            void sendMusicMessage();
+        } else if (type === "text") {
+            void sendMessage(prompt, files);
+        } else {
+            void sendAudioMessage(prompt, undefined, modelId, 1);
+        }
+    });
+
+    // Se usa en la pestaña "Generaciones" y en Resultados del proyecto.
+    const reuseFromGallery = async (prompt: string, type: GenerationType, modelMessageId?: number) => {
+        setReusePrompt(prompt);
+        setNewConversationType(type);
+        // Imágenes de referencia con que se generó
+        if (modelMessageId) {
+            try {
+                const res = await fetch(`/api/messages/${modelMessageId}/reference-images`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.images && data.images.length > 0) {
+                        setReuseImages(data.images.map((img: { url: string }) => img.url));
+                    }
+                }
+            } catch (err) {
+                console.error("Error fetching reference images:", err);
+            }
+        }
+        handleNewTab(undefined, type);
+    };
+
+    const isAdminUser = session?.user?.role === "admin";
+    const selectedClient = clients.find((c) => c.id === selectedClientId) ?? null;
+    const currentProject = allProjects.find((p) => p.id === selectedProjectId) ?? null;
+    const canvasEnabled = configProjectId === selectedProjectId && generationConfig.some((c) => c.generation_type === "canvas" && c.is_enabled);
+
     // Prevent hydration mismatch by not rendering until mounted
     if (!mounted) {
         return (
@@ -3449,118 +3653,49 @@ export function ChatInterface() {
     }
 
     return (
-        <div className="flex h-screen bg-background">
+        <div className="flex h-dvh flex-col bg-background">
             <DeploymentBanner />
-            {/* Left Sidebar - Conversations */}
-            {leftSidebarOpen && (
-                <div className="w-64 border-r border-border/50 bg-sidebar flex flex-col relative">
-                    {/* Close button */}
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setLeftSidebarOpen(false)}
-                        className="absolute top-2 right-2 h-7 w-7 text-muted-foreground hover:text-foreground z-10"
-                        title="Cerrar panel"
-                    >
-                        <PanelLeftClose className="h-4 w-4"/>
-                    </Button>
-
-                    {/* Header - Logo always visible */}
-                    <div className={`p-3 ${selectedProjectId ? 'border-b border-border/50' : ''}`}>
-                        <a
-                            href="/"
-                            className={`flex items-center gap-2 hover:opacity-80 transition-opacity ${selectedProjectId ? 'mb-3' : ''}`}
+            <TopNav
+                screen={selectedClientId || selectedProjectId ? null : homeScreen}
+                onScreen={goHome}
+                onCreate={() => (selectedProjectId ? setShowNewConversationModal(true) : goHome("inicio"))}
+                projects={allProjects}
+                project={currentProject}
+                onSelectProject={openProject}
+                onCreateProject={canCreateProjects ? () => setCreateProjectOpen(true) : undefined}
+                hasCalculator={hasCalculatorAccess}
+            />
+            <div className="flex min-h-0 flex-1">
+            {/* Trabajos del proyecto, al lado de la conversación abierta */}
+            {selectedProjectId && activeTabId !== null && leftSidebarOpen && (
+                <div className="flex w-60 shrink-0 flex-col border-r bg-sidebar">
+                    <div className="flex items-center gap-1 px-2 py-2">
+                        <button
+                            type="button"
+                            onClick={showProjectPage}
+                            title="Ver el proyecto"
+                            className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-xl px-2 text-sm font-semibold hover:bg-accent"
                         >
-                            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-yellow-400 to-yellow-500 flex items-center justify-center text-black font-bold text-sm">
-                                PS
-                            </div>
-                            <span className="text-lg font-semibold tracking-tight">
-                                Puerto <span className="text-yellow-400">Studio</span>
-                            </span>
-                        </a>
-                        {selectedProjectId && (
-                            <Button
-                                onClick={() => setShowNewConversationModal(true)}
-                                className="w-full gap-2"
-                                size="sm"
-                                disabled={!generationConfig.some(c => c.is_enabled)}
-                            >
-                                <Plus className="h-4 w-4"/>
-                                Nueva conversación
-                            </Button>
-                        )}
-                    </div>
-
-                    {/* Client + Project Selector - Only when project is selected */}
-                    {selectedProjectId && (
-                    <div className="p-3 border-b border-border/50">
-                        {/* Client info + back button */}
-                        {(() => {
-                            const selectedClient = clients.find(c => c.id === selectedClientId);
-                            return selectedClient ? (
-                                <button
-                                    onClick={() => { setSelectedProjectId(null); }}
-                                    className="flex items-center gap-2 mb-2 text-sm text-muted-foreground hover:text-foreground transition-colors w-full"
-                                >
-                                    <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
-                                    {selectedClient.logo ? (
-                                        <img
-                                            src={selectedClient.logo}
-                                            alt={selectedClient.name}
-                                            className="w-5 h-5 rounded border border-border/50 object-contain shrink-0"
-                                        />
-                                    ) : (
-                                        <Building2 className="h-4 w-4 shrink-0" />
-                                    )}
-                                    <span className="truncate">{selectedClient.name}</span>
-                                </button>
-                            ) : null;
-                        })()}
-
-                        <div className="mb-2 px-1">
-                            <CreditBadge clientId={selectedClientId} />
-                        </div>
-
-                        <div className="flex items-center justify-between mb-1">
-                            <label className="text-xs text-muted-foreground">Proyecto</label>
-                        </div>
-                        <select
-                            className="w-full bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm"
-                            value={selectedProjectId || ""}
-                            onChange={(e) => {
-                                // "Crear proyecto…" vive dentro del selector para
-                                // que la acción quede en el mismo contexto que la
-                                // lista; no cambia la selección, abre el diálogo.
-                                if (e.target.value === "__new__") {
-                                    setCreateProjectOpen(true);
-                                    return;
-                                }
-                                setSelectedProjectId(e.target.value ? Number(e.target.value) : null);
-                            }}
+                            <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden />
+                            <span className="truncate">{currentProject?.title ?? "Proyecto"}</span>
+                        </button>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setShowNewConversationModal(true)}
+                            disabled={!generationConfig.some(c => c.is_enabled)}
+                            title="Crear"
+                            aria-label="Crear"
                         >
-                            <option value="">Selecciona un proyecto</option>
-                            {projects.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                    {p.title}
-                                </option>
-                            ))}
-                            {canCreateProjects && (
-                                <option value="__new__">＋ Crear proyecto…</option>
-                            )}
-                        </select>
-                        {selectedProjectId && (
-                            <Button
-                                onClick={() => handleOpenGallery()}
-                                variant="outline"
-                                size="sm"
-                                className="w-full mt-2 gap-2 text-purple-400 border-purple-500/30 hover:bg-purple-500/10 hover:text-purple-300"
-                            >
-                                <ImageIcon className="h-4 w-4"/>
-                                Ver todas las generaciones
-                            </Button>
-                        )}
+                            <Plus className="h-4 w-4"/>
+                        </Button>
+                        <Button variant="ghost" size="icon" onClick={() => setLeftSidebarOpen(false)} title="Cerrar panel" aria-label="Cerrar panel">
+                            <PanelLeftClose className="h-4 w-4"/>
+                        </Button>
                     </div>
-                    )}
+                    <div className="px-4 pb-2">
+                        <CreditBadge clientId={selectedClientId} />
+                    </div>
 
                     {/* Producción projects (admin-only in MVP) */}
                     {PRODUCTION_ENABLED && selectedClientId && session?.user?.role === "admin" && (
@@ -3587,7 +3722,7 @@ export function ChatInterface() {
                                         onClick={() => openConversationInTab(conv)}
                                         className={`group flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
                                             isOpenInTab
-                                                ? "bg-primary/10 text-primary"
+                                                ? "bg-accent text-foreground"
                                                 : "hover:bg-accent text-muted-foreground hover:text-foreground"
                                         }`}
                                     >
@@ -3602,10 +3737,10 @@ export function ChatInterface() {
                                         </div>
                                         <button
                                             onClick={(e) => archiveConversation(conv.id, e)}
-                                            className="opacity-0 group-hover:opacity-100 p-1 hover:bg-orange-500/10 rounded transition-opacity"
+                                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 hover:bg-background rounded transition-opacity"
                                             title="Archivar conversación"
                                         >
-                                            <Archive className="h-3 w-3 text-orange-400"/>
+                                            <Archive className="h-3.5 w-3.5"/>
                                         </button>
                                     </div>
                                 );
@@ -3614,175 +3749,6 @@ export function ChatInterface() {
                     </div>
                     )}
 
-                    {/* Archived Conversations - Only show when project is selected */}
-                    {selectedProjectId && (
-                    <div className="border-t border-border/50">
-                        <button
-                            onClick={() => {
-                                setShowArchived(!showArchived);
-                                if (!showArchived && archivedConversations.length === 0) {
-                                    fetchArchivedConversations();
-                                }
-                            }}
-                            className="flex items-center gap-2 w-full px-4 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
-                        >
-                            <Archive className="h-4 w-4"/>
-                            <span>Archivadas</span>
-                            <ChevronRight className={`h-4 w-4 ml-auto transition-transform ${showArchived ? "rotate-90" : ""}`}/>
-                        </button>
-
-                        {showArchived && (
-                            <div className="p-2 space-y-1 bg-background/90">
-                                {loadingArchived ? (
-                                    <div className="flex justify-center py-2">
-                                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground"/>
-                                    </div>
-                                ) : archivedConversations.length === 0 ? (
-                                    <div className="text-center text-muted-foreground text-xs py-2">
-                                        Sin conversaciones archivadas
-                                    </div>
-                                ) : (
-                                    archivedConversations.map((conv) => {
-                                        const isOpenInTab = openTabs.some((t) => t.conversationId === conv.id);
-                                        return (
-                                            <div
-                                                key={conv.id}
-                                                onClick={() => openConversationInTab({...conv, isArchived: true})}
-                                                className={`group flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
-                                                    isOpenInTab
-                                                        ? "bg-orange-500/10 text-orange-400"
-                                                        : "text-muted-foreground hover:bg-accent/50"
-                                                }`}
-                                            >
-                                                <Archive className="h-4 w-4 shrink-0 opacity-50"/>
-                                                <div className="flex-1 min-w-0">
-                                                    <div
-                                                        className="text-sm truncate opacity-70"
-                                                        title={conv.title?.trim() ? conv.title : undefined}
-                                                    >
-                                                        {conv.title}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })
-                                )}
-                            </div>
-                        )}
-                    </div>
-                    )}
-
-                    {/* User Menu + Version */}
-                    <div className="p-3 border-t border-border/50 space-y-2">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <button className="flex items-center gap-2 w-full p-2 rounded-lg hover:bg-accent transition-colors">
-                                    <Avatar className="h-8 w-8">
-                                        <AvatarImage src={session?.user?.image || undefined}/>
-                                        <AvatarFallback className="bg-primary/20 text-primary text-xs">
-                                            {getInitials(session?.user?.name)}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div className="flex-1 text-left min-w-0">
-                                        <div className="text-sm font-medium truncate">
-                                            {session?.user?.name || session?.user?.email}
-                                        </div>
-                                    </div>
-                                    <ChevronDown className="h-4 w-4 text-muted-foreground"/>
-                                </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start" className="w-56 bg-card border-border/50">
-                                <DropdownMenuItem asChild>
-                                    <Link href="/dashboard" className="cursor-pointer">
-                                        <LayoutDashboard className="mr-2 h-4 w-4"/>
-                                        Dashboard
-                                    </Link>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem asChild>
-                                    <Link href="/dashboard/projects" className="cursor-pointer">
-                                        <FolderKanban className="mr-2 h-4 w-4"/>
-                                        Proyectos
-                                    </Link>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem asChild>
-                                    <Link href="/dashboard/settings" className="cursor-pointer">
-                                        <Settings className="mr-2 h-4 w-4"/>
-                                        Configuración
-                                    </Link>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem asChild>
-                                    <a
-                                        href="https://aistudio.google.com/status"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="cursor-pointer"
-                                    >
-                                        <Sparkles className="mr-2 h-4 w-4"/>
-                                        Status
-                                    </a>
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator className="bg-border/50"/>
-                                {/* Theme Selector */}
-                                <div className="px-2 py-1.5">
-                                    <div className="text-xs text-muted-foreground mb-2 px-2">Tema</div>
-                                    <div className="flex gap-1">
-                                        <button
-                                            onClick={() => setTheme("light")}
-                                            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs transition-colors ${
-                                                theme === "light"
-                                                    ? "bg-primary text-primary-foreground"
-                                                    : "hover:bg-accent"
-                                            }`}
-                                        >
-                                            <Sun className="h-3.5 w-3.5"/>
-                                            Claro
-                                        </button>
-                                        <button
-                                            onClick={() => setTheme("dark")}
-                                            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs transition-colors ${
-                                                theme === "dark"
-                                                    ? "bg-primary text-primary-foreground"
-                                                    : "hover:bg-accent"
-                                            }`}
-                                        >
-                                            <Moon className="h-3.5 w-3.5"/>
-                                            Oscuro
-                                        </button>
-                                        <button
-                                            onClick={() => setTheme("system")}
-                                            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs transition-colors ${
-                                                theme === "system"
-                                                    ? "bg-primary text-primary-foreground"
-                                                    : "hover:bg-accent"
-                                            }`}
-                                        >
-                                            <Monitor className="h-3.5 w-3.5"/>
-                                            Auto
-                                        </button>
-                                    </div>
-                                </div>
-                                <DropdownMenuSeparator className="bg-border/50"/>
-                                <DropdownMenuItem asChild className="cursor-pointer">
-                                    <a href="/conectar">
-                                        <Plug className="mr-2 h-4 w-4"/>
-                                        Conectar con Claude
-                                    </a>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onClick={() => signOut({callbackUrl: "/login"})}
-                                    className="text-red-400 focus:text-red-400 cursor-pointer"
-                                >
-                                    <LogOut className="mr-2 h-4 w-4"/>
-                                    Cerrar sesión
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                        <div className="flex justify-center">
-                            <Badge className="text-[10px]">
-                                v{process.env.NEXT_PUBLIC_APP_VERSION || "0.0.0"}
-                            </Badge>
-                        </div>
-                    </div>
                 </div>
             )}
 
@@ -3821,16 +3787,7 @@ export function ChatInterface() {
                     )}
 
                     {/* Content Area - with floating sidebar toggles */}
-                    <div className={cn(
-                        "relative flex-1 flex flex-col overflow-hidden",
-                        activeTab?.isGallery
-                            ? "bg-gradient-to-b from-purple-50/50 via-transparent to-transparent dark:from-purple-950/20 dark:via-transparent dark:to-transparent"
-                            : activeTab?.isArchived
-                                ? "bg-gradient-to-b from-orange-50/50 via-transparent to-transparent dark:from-orange-950/20 dark:via-transparent dark:to-transparent"
-                                : openTabs.length > 0
-                                    ? "bg-gradient-to-b from-blue-50/50 via-transparent to-transparent dark:from-blue-950/20 dark:via-transparent dark:to-transparent"
-                                    : ""
-                    )}>
+                    <div className="relative flex-1 flex flex-col overflow-hidden">
                         {/* Floating toggle for left sidebar */}
                         <Button
                             variant="ghost"
@@ -3838,7 +3795,7 @@ export function ChatInterface() {
                             onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
                             className={cn(
                                 "absolute top-2 left-2 z-20 h-8 w-8 bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm",
-                                (leftSidebarOpen || isFullConversation) && "hidden"
+                                (leftSidebarOpen || isFullConversation || activeTabId === null) && "hidden"
                             )}
                             title="Abrir panel izquierdo"
                         >
@@ -3862,32 +3819,47 @@ export function ChatInterface() {
                         )}
 
                     {/* Content Area */}
-                    {activeTab?.isGallery ? (
+                    {activeTabId === null ? (
+                        currentProject && (
+                            <ProjectView
+                                key={currentProject.id}
+                                project={currentProject}
+                                works={conversations}
+                                loading={loadingConversations || conversationsProjectId !== selectedProjectId}
+                                archived={archivedConversations}
+                                loadingArchived={loadingArchived}
+                                onLoadArchived={fetchArchivedConversations}
+                                onOpenWork={(conv) => openConversationInTab(conv)}
+                                onOpenArchived={(conv) => openConversationInTab({...conv, isArchived: true})}
+                                onArchive={archiveConversation}
+                                onOpenClient={() => (currentProject.client_id ? goClient(currentProject.client_id) : goHome("proyectos"))}
+                                favorite={favoriteProjectIds.has(currentProject.id)}
+                                onToggleFavorite={() => toggleProjectFavorite(currentProject.id)}
+                                onCreate={() => setShowNewConversationModal(true)}
+                                canCreate={generationConfig.some((c) => c.is_enabled)}
+                                onNewCanvas={canvasEnabled ? () => {
+                                    setNewConversationType("canvas");
+                                    handleNewTab(undefined, "canvas");
+                                } : undefined}
+                                credits={<CreditBadge clientId={selectedClientId} />}
+                                results={
+                                    <GenerationsGallery
+                                        projectId={currentProject.id}
+                                        currentUserId={Number(session?.user?.id) || 0}
+                                        onOpenConversation={handleOpenConversationFromGallery}
+                                        onReusePrompt={reuseFromGallery}
+                                    />
+                                }
+                            />
+                        )
+                    ) : activeTab?.isGallery ? (
                         /* Gallery View */
                         <div className="flex-1 overflow-hidden">
                             <GenerationsGallery
                                 projectId={selectedProjectId!}
                                 currentUserId={Number(session?.user?.id) || 0}
                                 onOpenConversation={handleOpenConversationFromGallery}
-                                onReusePrompt={async (prompt, type, modelMessageId) => {
-                                    setReusePrompt(prompt);
-                                    setNewConversationType(type);
-                                    // Fetch reference images from the model message
-                                    if (modelMessageId) {
-                                        try {
-                                            const res = await fetch(`/api/messages/${modelMessageId}/reference-images`);
-                                            if (res.ok) {
-                                                const data = await res.json();
-                                                if (data.images && data.images.length > 0) {
-                                                    setReuseImages(data.images.map((img: { url: string }) => img.url));
-                                                }
-                                            }
-                                        } catch (err) {
-                                            console.error("Error fetching reference images:", err);
-                                        }
-                                    }
-                                    handleNewTab(undefined, type);
-                                }}
+                                onReusePrompt={reuseFromGallery}
                             />
                         </div>
                     ) : isFullConversation && activeTabId !== null ? (
@@ -4143,81 +4115,7 @@ export function ChatInterface() {
                     ) : (
                         /* Messages Area */
                         <div className="flex-1 overflow-y-auto p-4">
-                            {activeTabId === null ? (
-                                <div className="flex flex-col h-full p-6">
-                                    <h2 className="text-lg font-semibold text-foreground mb-4">
-                                        Conversaciones
-                                    </h2>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                                        {/* Gallery Folder - First item */}
-                                        <button
-                                            onClick={() => handleOpenGallery()}
-                                            className="group flex flex-col items-center p-4 rounded-xl bg-gradient-to-br from-purple-500/10 to-purple-600/5 border border-purple-500/30 hover:border-purple-400/50 hover:from-purple-500/20 hover:to-purple-600/10 transition-all"
-                                        >
-                                            <div className="w-16 h-14 rounded-lg bg-gradient-to-br from-purple-500 to-purple-600 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform shadow-lg shadow-purple-500/20">
-                                                <ImageIcon className="h-7 w-7 text-white" />
-                                            </div>
-                                            <span className="text-sm font-medium text-purple-300 group-hover:text-purple-200 transition-colors">
-                                                Galería
-                                            </span>
-                                            {projectStats && (
-                                                <span className="text-xs text-purple-400/70 mt-1">
-                                                    {projectStats.totalImages + projectStats.totalVideos} generaciones
-                                                </span>
-                                            )}
-                                        </button>
-
-                                        {/* Conversation Cards */}
-                                        {conversations.map((conv) => {
-                                            const isOpenInTab = openTabs.some((t) => t.conversationId === conv.id);
-                                            return (
-                                                <button
-                                                    key={conv.id}
-                                                    onClick={() => openConversationInTab(conv)}
-                                                    className={`group flex flex-col items-center p-4 rounded-xl border transition-all text-left ${
-                                                        isOpenInTab
-                                                            ? "bg-primary/10 border-primary/30"
-                                                            : "bg-card/50 border-border/30 hover:border-border/60 hover:bg-card"
-                                                    }`}
-                                                >
-                                                    <div className={`w-16 h-14 rounded-lg flex items-center justify-center mb-3 group-hover:scale-105 transition-transform ${
-                                                        isOpenInTab
-                                                            ? "bg-primary/20"
-                                                            : "bg-muted"
-                                                    }`}>
-                                                        {getConversationIcon(conv.generation_type, `h-6 w-6 ${isOpenInTab ? "text-primary" : "text-muted-foreground"}`)}
-                                                    </div>
-                                                    <span className="text-sm font-medium text-foreground w-full text-center line-clamp-3 h-[3.75rem] leading-5" title={conv.title}>
-                                                        {conv.title}
-                                                    </span>
-                                                    <span className="text-xs text-muted-foreground mt-1">
-                                                        {conv.message_count} {conv.message_count === 1 ? "mensaje" : "mensajes"}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-
-                                        {/* New Conversation Button */}
-                                        <button
-                                            onClick={() => setShowNewConversationModal(true)}
-                                            className="group flex flex-col items-center p-4 rounded-xl border border-dashed border-border/50 hover:border-primary/50 hover:bg-primary/5 transition-all"
-                                        >
-                                            <div className="w-16 h-14 rounded-lg bg-muted/50 flex items-center justify-center mb-3 group-hover:bg-primary/10 transition-colors">
-                                                <Plus className="h-6 w-6 text-muted-foreground group-hover:text-primary transition-colors" />
-                                            </div>
-                                            <span className="text-sm font-medium text-muted-foreground group-hover:text-primary transition-colors">
-                                                Nueva
-                                            </span>
-                                        </button>
-                                    </div>
-
-                                    {conversations.length === 0 && (
-                                        <p className="text-center text-muted-foreground mt-8">
-                                            Crea tu primera conversación para comenzar a generar contenido.
-                                        </p>
-                                    )}
-                                </div>
-                            ) : messages.length === 0 ? (
+                            {messages.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center h-full text-center">
                                     <div className="flex items-center gap-3 mb-3">
                                         <div className="w-16 h-16 rounded-lg bg-gradient-to-br from-yellow-400 to-yellow-500 flex items-center justify-center text-black font-bold text-2xl">
@@ -4261,7 +4159,7 @@ export function ChatInterface() {
                                             <div
                                                 className={`relative max-w-[80%] rounded-2xl px-4 py-3 ${
                                                     msg.role === "user"
-                                                        ? "bg-primary text-primary-foreground"
+                                                        ? "bg-accent text-foreground"
                                                         : "bg-card border border-border/50"
                                                 } ${isIgnored ? "opacity-60" : ""}`}
                                             >
@@ -4698,316 +4596,38 @@ export function ChatInterface() {
                     </div>
                 </div>
             ) : (
-                /* Welcome Screen - Client > Project Grid */
-                <div className="flex-1 overflow-y-auto p-8 relative">
-                    {/* Floating toggle for left sidebar when closed */}
-                    {!leftSidebarOpen && (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setLeftSidebarOpen(true)}
-                            className="absolute top-2 left-2 z-20 h-8 w-8 bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm"
-                            title="Abrir panel izquierdo"
+                <div className="flex-1 overflow-y-auto">
+                    {selectedClient ? (
+                        <ClientView
+                            client={selectedClient}
+                            projects={allProjects.filter((p) => p.client_id === selectedClient.id)}
+                            favoriteIds={favoriteProjectIds}
+                            onToggleFavorite={toggleProjectFavorite}
+                            onOpenProject={openProject}
+                            onBack={() => goHome("proyectos")}
+                            onCreateProject={canCreateProjects ? () => setCreateProjectOpen(true) : undefined}
                         >
-                            <PanelLeft className="h-4 w-4"/>
-                        </Button>
+                            {/* Producción (solo admin) */}
+                            {isAdminUser && PRODUCTION_ENABLED && <ClientProductionSection clientId={selectedClient.id} />}
+                        </ClientView>
+                    ) : !selectedClientId && (
+                        <HomeView
+                            screen={homeScreen}
+                            projects={allProjects}
+                            projectsLoading={allProjectsLoading}
+                            clients={clients}
+                            favoriteIds={favoriteProjectIds}
+                            onToggleFavorite={toggleProjectFavorite}
+                            onOpenProject={openProject}
+                            onOpenClient={goClient}
+                            onOpenWork={openWork}
+                            onShowProjects={() => goHome("proyectos")}
+                            onCreate={startCreate}
+                            onCreateProject={canCreateProjects ? () => setCreateProjectOpen(true) : undefined}
+                            busy={launch !== null}
+                            isAdmin={isAdminUser}
+                        />
                     )}
-                    <div className="max-w-5xl mx-auto">
-                        {!selectedClientId ? (
-                            /* Client Selection Grid */
-                            <>
-                                <h2 className="text-2xl font-bold mb-2">Selecciona un cliente</h2>
-                                <p className="text-muted-foreground mb-8">
-                                    Elige un cliente para ver sus proyectos
-                                </p>
-
-                                {clients.length === 0 ? (
-                                    <div className="flex flex-col items-center justify-center py-16">
-                                        <Building2 className="h-16 w-16 text-muted-foreground/30 mb-4"/>
-                                        <p className="text-muted-foreground">No hay clientes disponibles</p>
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-3 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-8 gap-3">
-                                        {clients.map((client) => {
-                                            const isAdmin = session?.user?.role === "admin";
-                                            const hasProjects = client.project_count > 0;
-                                            const canClick = hasProjects;
-                                            const Wrapper = canClick ? "button" : "div";
-                                            return (
-                                                <Wrapper
-                                                    key={client.id}
-                                                    {...(canClick ? { onClick: () => setSelectedClientId(client.id) } : {})}
-                                                    className={cn(
-                                                        "group flex items-center justify-center p-2 rounded-xl border border-border/50 bg-card transition-all text-left",
-                                                        canClick
-                                                            ? "hover:bg-accent hover:border-primary/50 cursor-pointer"
-                                                            : "opacity-50 cursor-not-allowed"
-                                                    )}
-                                                >
-                                                    <div className="relative">
-                                                        {client.logo ? (
-                                                            <img
-                                                                src={client.logo}
-                                                                alt={client.name}
-                                                                className="w-[100px] h-[100px] border rounded-md border-[#999] object-contain transition-opacity"
-                                                            />
-                                                        ) : (
-                                                            <Building2 className="h-16 w-16 text-primary/70 group-hover:text-primary transition-colors" />
-                                                        )}
-                                                        {!!client.hidden && isAdmin && (
-                                                            <div className="absolute -top-3 -left-3 bg-orange-500/20 text-orange-400 rounded-full h-[28px] w-[28px] flex items-center justify-center">
-                                                                <EyeOff className="h-3.5 w-3.5" />
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </Wrapper>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-
-                                {/* Favorite Projects Section */}
-                                {favoriteProjects.length > 0 && (
-                                    <div className="mt-8">
-                                        <h3 className="flex items-center gap-2 text-lg font-semibold mb-4">
-                                            <Star className="h-5 w-5 fill-yellow-400 text-yellow-400" />
-                                            Favoritos
-                                        </h3>
-                                        <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
-                                            <table className="w-full">
-                                                <thead>
-                                                    <tr className="border-b border-border/50 text-left">
-                                                        <th className="w-10"></th>
-                                                        <th className="px-4 py-3 text-xs font-medium text-muted-foreground">Proyecto</th>
-                                                        <th className="px-4 py-3 text-xs font-medium text-muted-foreground">Cliente</th>
-                                                        <th className="px-4 py-3 text-xs font-medium text-muted-foreground text-center">Generaciones</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {favoriteProjects.map((fp) => (
-                                                        <tr
-                                                            key={fp.id}
-                                                            onClick={() => {
-                                                                if (fp.client_id) setSelectedClientId(fp.client_id);
-                                                                setSelectedProjectId(fp.id);
-                                                            }}
-                                                            className="border-b border-border/30 last:border-0 hover:bg-accent/50 cursor-pointer transition-colors"
-                                                        >
-                                                            <td className="pl-3 pr-0 py-3 w-10">
-                                                                {fp.is_personal ? (
-                                                                    <span className="shrink-0 text-blue-400">
-                                                                        <Lock className="h-4 w-4" />
-                                                                    </span>
-                                                                ) : (
-                                                                    <button
-                                                                        onClick={(e) => { e.stopPropagation(); toggleProjectFavorite(fp.id); }}
-                                                                        className="shrink-0 text-yellow-400 hover:text-muted-foreground transition-colors"
-                                                                        title="Quitar de favoritos"
-                                                                    >
-                                                                        <Star className="h-4 w-4 fill-yellow-400" />
-                                                                    </button>
-                                                                )}
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                <div className="flex items-center gap-2">
-                                                                    <Folder className="h-4 w-4 text-primary/70 shrink-0" />
-                                                                    <span className="font-medium">{fp.title}</span>
-                                                                    {!!fp.is_personal && (
-                                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                                                                            Espacio personal privado
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                <div className="flex items-center gap-2">
-                                                                    {fp.client_logo ? (
-                                                                        <img src={fp.client_logo} alt={fp.client_name || ""} className="w-5 h-5 rounded object-contain" />
-                                                                    ) : (
-                                                                        <Building2 className="h-4 w-4 text-muted-foreground" />
-                                                                    )}
-                                                                    <span className="text-sm text-muted-foreground">{fp.client_name || "Sin cliente"}</span>
-                                                                </div>
-                                                            </td>
-                                                            <td className="px-4 py-3 text-center text-sm text-muted-foreground">
-                                                                {fp.generation_count}
-                                                            </td>
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Calculator Button */}
-                                {hasCalculatorAccess && (
-                                    <div className="mt-8">
-                                        <Link
-                                            href="/calculadora"
-                                            className="inline-flex items-center gap-3 px-6 py-4 rounded-xl border border-border/50 bg-card hover:bg-accent hover:border-primary/50 transition-all"
-                                        >
-                                            <Calculator className="h-6 w-6 text-primary" />
-                                            <div>
-                                                <h3 className="font-medium text-md">Calculadora IA</h3>
-                                                <p className="text-sm text-muted-foreground">Presupuestos y cotizaciones</p>
-                                            </div>
-                                        </Link>
-                                    </div>
-                                )}
-                            </>
-                        ) : (
-                            /* Project Selection Grid (filtered by client) */
-                            <>
-                                <button
-                                    onClick={() => { setSelectedClientId(null); setSelectedProjectId(null); }}
-                                    className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors mb-4"
-                                >
-                                    <ChevronLeft className="h-4 w-4" />
-                                    <span className="text-sm">Volver a clientes</span>
-                                </button>
-
-                                {(() => {
-                                    const selectedClient = clients.find(c => c.id === selectedClientId);
-                                    return selectedClient ? (
-                                        <div className="flex items-center gap-3 mb-6">
-                                            {selectedClient.logo ? (
-                                                <img
-                                                    src={selectedClient.logo}
-                                                    alt={selectedClient.name}
-                                                    className="w-10 h-10 rounded-lg border border-border/50 object-contain"
-                                                />
-                                            ) : (
-                                                <div className="w-10 h-10 rounded-lg bg-accent flex items-center justify-center">
-                                                    <Building2 className="h-5 w-5 text-muted-foreground" />
-                                                </div>
-                                            )}
-                                            <h2 className="text-2xl font-bold">{selectedClient.name}</h2>
-                                            {!!selectedClient.hidden && session?.user?.role === "admin" && (
-                                                <EyeOff className="h-4 w-4 text-orange-400" />
-                                            )}
-                                        </div>
-                                    ) : null;
-                                })()}
-
-                                <div className="flex items-center justify-between gap-4 mb-8">
-                                    <p className="text-muted-foreground">
-                                        Elige un proyecto para comenzar a generar contenido
-                                    </p>
-                                    {canCreateProjects && (
-                                        <Button size="sm" className="gap-1.5 shrink-0" onClick={() => setCreateProjectOpen(true)}>
-                                            <Plus className="h-4 w-4" />
-                                            Crear proyecto
-                                        </Button>
-                                    )}
-                                </div>
-
-                                {projects.length === 0 ? (
-                                    <div className="flex flex-col items-center justify-center py-16 gap-3">
-                                        <FolderKanban className="h-16 w-16 text-muted-foreground/30 mb-1"/>
-                                        <p className="text-muted-foreground">No hay proyectos en este cliente</p>
-                                        {canCreateProjects && (
-                                            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setCreateProjectOpen(true)}>
-                                                <Plus className="h-4 w-4" />
-                                                Crear el primero
-                                            </Button>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
-                                        {(() => {
-                                            const allPersonal = projects.length > 0 && projects.every(p => p.is_personal);
-                                            const selectedClient = clients.find(c => c.id === selectedClientId);
-                                            const defaultProjId = selectedClient?.default_project_id;
-                                            const sorted = [...projects].sort((a, b) => {
-                                                if (defaultProjId) {
-                                                    if (a.id === defaultProjId) return -1;
-                                                    if (b.id === defaultProjId) return 1;
-                                                }
-                                                return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-                                            });
-                                            return (
-                                                <table className="w-full">
-                                                    <thead>
-                                                        <tr className="border-b border-border/50 text-left">
-                                                            <th className="w-10"></th>
-                                                            <th className="px-4 py-3 text-xs font-medium text-muted-foreground">Nombre</th>
-                                                            {!allPersonal && (
-                                                                <th className="px-4 py-3 text-xs font-medium text-muted-foreground">Fecha creación</th>
-                                                            )}
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {sorted.map((project) => {
-                                                            const isDefault = project.id === defaultProjId;
-                                                            const isFav = favoriteProjectIds.has(project.id);
-                                                            return (
-                                                                <tr
-                                                                    key={project.id}
-                                                                    onClick={() => setSelectedProjectId(project.id)}
-                                                                    className={cn(
-                                                                        "border-b border-border/30 last:border-0 transition-colors",
-                                                                        "hover:bg-accent/50 cursor-pointer",
-                                                                        isDefault && "bg-yellow-500/5"
-                                                                    )}
-                                                                >
-                                                                    <td className="pl-3 pr-0 py-3 w-10">
-                                                                        {!!project.is_personal ? (
-                                                                            <span className="shrink-0 text-blue-400">
-                                                                                <Lock className="h-4 w-4" />
-                                                                            </span>
-                                                                        ) : (
-                                                                            <button
-                                                                                onClick={(e) => { e.stopPropagation(); toggleProjectFavorite(project.id); }}
-                                                                                className="shrink-0 text-muted-foreground hover:text-yellow-500 transition-colors"
-                                                                                title={isFav ? "Quitar de favoritos" : "Agregar a favoritos"}
-                                                                            >
-                                                                                <Star className={cn("h-4 w-4", isFav && "fill-yellow-400 text-yellow-400")} />
-                                                                            </button>
-                                                                        )}
-                                                                    </td>
-                                                                    <td className="px-4 py-3">
-                                                                        <div className="flex items-center gap-2">
-                                                                            {isDefault ? (
-                                                                                <Pin className="h-4 w-4 text-yellow-500 fill-yellow-500 shrink-0" />
-                                                                            ) : (
-                                                                                <Folder className="h-4 w-4 text-primary/70 shrink-0" />
-                                                                            )}
-                                                                            <span className={cn("font-medium", isDefault && "text-yellow-500")}>{project.title}</span>
-                                                                            {!!project.is_personal && (
-                                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                                                                                    <Lock className="h-2.5 w-2.5" />
-                                                                                    Espacio personal privado
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    </td>
-                                                                    {!allPersonal && (
-                                                                        <td className="px-4 py-3 text-sm text-muted-foreground">
-                                                                            {formatDateLocal(project.created_at)}
-                                                                        </td>
-                                                                    )}
-                                                                </tr>
-                                                            );
-                                                        })}
-                                                    </tbody>
-                                                </table>
-                                            );
-                                        })()}
-                                    </div>
-                                )}
-
-                                {/* Producción projects (admin-only in MVP) */}
-                                {session?.user?.role === "admin" && (
-                                    <div className="mt-8">
-                                        {PRODUCTION_ENABLED && (
-                                            <ClientProductionSection clientId={selectedClientId} />
-                                        )}
-                                    </div>
-                                )}
-                            </>
-                        )}
-                    </div>
                 </div>
             )}
 
@@ -5553,6 +5173,7 @@ export function ChatInterface() {
                     </div>
                 </div>
             )}
+            </div>
 
             {/* New Conversation Modal */}
             {canCreateProjects && (
@@ -5561,8 +5182,14 @@ export function ChatInterface() {
                     onOpenChange={setCreateProjectOpen}
                     defaultClientId={selectedClientId}
                     onProjectCreated={async (projectId) => {
-                        await fetchProjects(selectedClientId ?? undefined);
-                        setSelectedProjectId(projectId);
+                        // Desde Inicio o el menú puede ser de cualquier cliente.
+                        const res = await fetch("/api/projects");
+                        const list: StudioProject[] = res.ok ? await res.json() : [];
+                        setAllProjects(list);
+                        const created = list.find((p) => p.id === projectId);
+                        if (!created) return;
+                        if (created.client_id === selectedClientId) await fetchProjects(selectedClientId ?? undefined);
+                        openProject(created);
                     }}
                 />
             )}

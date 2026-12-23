@@ -67,7 +67,7 @@ function listNames(models: ModelOption[]): string {
  * está habilitado o es ambiguo, devuelve un error con las opciones.
  */
 export function resolveModel(enabled: ModelOption[], query: string | number | undefined, catalog: CatalogModel[]): ModelResolution {
-  if (enabled.length === 0) return { error: "El proyecto no tiene modelos habilitados para este tipo de generación." };
+  if (enabled.length === 0) return { error: "No tienes modelos disponibles para este tipo de generación." };
   const fallback = enabled.find((m) => m.is_default) ?? enabled[0];
   if (query === undefined || String(query).trim() === "") return { model: fallback };
 
@@ -97,9 +97,9 @@ export function resolveModel(enabled: ModelOption[], query: string | number | un
     if (replacement) {
       return { model: replacement, note: `${retired.display_name} ya no está disponible: lo reemplazó ${replacement.display_name}, que es el que se usa.` };
     }
-    return { error: `${retired.display_name} ya no está disponible${next ? ` (lo reemplazó ${next.display_name}, que no está habilitado en este proyecto)` : ""}. ${available}` };
+    return { error: `${retired.display_name} ya no está disponible${next ? ` (lo reemplazó ${next.display_name}, que no tienes disponible)` : ""}. ${available}` };
   }
-  if (known.length > 0) return { error: `${known[0].display_name} existe pero no está habilitado en este proyecto. ${available}` };
+  if (known.length > 0) return { error: `${known[0].display_name} existe pero no lo tienes disponible. ${available}` };
 
   const partial = searchByName(enabled, name, namesOf);
   if (partial.length === 1) return { model: partial[0] };

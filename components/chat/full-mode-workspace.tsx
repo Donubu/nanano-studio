@@ -173,7 +173,7 @@ interface FullModeWorkspaceProps {
 function getVideoBackend(model: ConfigModel | undefined): "veo" | "xai" | "kling" | "kling26" | "omni" | "seedance" | null {
   if (!model) return null;
   if (model.api_backend === "xai") return "xai";
-  // OpenRouter (Seedance 2.5 / 2.0-fast): capacidades por model_id en
+  // OpenRouter (Seedance y HappyWan): capacidades por model_id en
   // lib/openrouter-video-caps.ts (misma tabla que valida el backend).
   if (model.api_backend === "openrouter") return "seedance";
   // Gemini Omni: solo por api_backend ("kling-v3-omni" también contiene "omni")

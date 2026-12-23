@@ -10,12 +10,12 @@
  *  - VEO (Gemini/Vertex):   lib/google-ai-video.ts (VideoGenerationConfig)
  *  - xAI Grok Imagine:      lib/xai-video.ts (validateXaiVideoConfig)
  *  - Kling v2.6 / v3 Omni:  lib/kling-video.ts
- *  - OpenRouter Seedance:   lib/openrouter-video.ts (validateOpenRouterVideoConfig)
+ *  - OpenRouter:            lib/openrouter-video.ts (validateOpenRouterVideoConfig)
  *  - Gemini Omni:           lib/omni-video.ts (interactions API)
  */
 
 import type { CanvasModel } from "../canvas-workspace";
-import { getOpenRouterModelCaps, OPENROUTER_MODEL_CAPS } from "@/lib/openrouter-video-caps";
+import { describeOpenRouterPricing, getOpenRouterModelCaps, OPENROUTER_MODEL_CAPS } from "@/lib/openrouter-video-caps";
 
 export interface VideoCapabilities {
   durations: number[];
@@ -38,7 +38,7 @@ export interface VideoCapabilities {
   hints?: string[];                  // user-visible notes about model constraints
   // Reference addressing: the prompt can mention @ref1, @ref2… and the backend
   // translates them to the provider's native marker (Omni <IMAGE_REF_N>,
-  // Seedance @ImageN). Omitted = no mention system.
+  // Seedance @ImageN, HappyWan Image N). Omitted = no mention system.
   supportsRefMentions?: boolean;
   maxReferences?: number;            // provider cap on reference images (UI hint only)
 }
@@ -87,10 +87,10 @@ const KLING_V26_CAPS: VideoCapabilities = {
   defaultResolution: "720p",
 };
 
-// OpenRouter Seedance (2.5 / 2.0-fast / legacy 2.0): derived from the shared
-// caps table so the UI can never drift from what the backend validates.
-// Seedance 2.5 allows 4..30s — the panel switches to a <select> for long lists.
-function seedanceCaps(modelId: string): VideoCapabilities {
+// OpenRouter (Seedance, HappyWan): sale de la tabla compartida, así la interfaz
+// no se aparta de lo que valida el backend. Con muchas duraciones el panel usa
+// un <select>.
+function openRouterCaps(modelId: string): VideoCapabilities {
   const caps = getOpenRouterModelCaps(modelId);
   const durations: number[] = [];
   for (let d = caps.minDuration; d <= caps.maxDuration; d++) durations.push(d);
@@ -105,14 +105,12 @@ function seedanceCaps(modelId: string): VideoCapabilities {
     defaultResolution: "720p",
     supportsRefMentions: true,
     maxReferences: caps.maxReferenceImages,
-    hints: caps.maxDuration > 15
-      ? [`Hasta ${caps.maxDuration}s por clip; el costo escala con píxeles × segundos.`]
-      : undefined,
+    hints: [`Hasta ${caps.maxDuration}s por clip. Precio en 16:9: ${describeOpenRouterPricing(modelId)}.`],
   };
 }
 
-const SEEDANCE_CAPS_BY_MODEL: Record<string, VideoCapabilities> = Object.fromEntries(
-  Object.keys(OPENROUTER_MODEL_CAPS).map((id) => [id, seedanceCaps(id)])
+const OPENROUTER_CAPS_BY_MODEL: Record<string, VideoCapabilities> = Object.fromEntries(
+  Object.keys(OPENROUTER_MODEL_CAPS).map((id) => [id, openRouterCaps(id)])
 );
 
 // Gemini Omni (interactions API): sin control de duración ni resolución (720p
@@ -153,7 +151,7 @@ export function getVideoCapabilities(model: Pick<CanvasModel, "model_id" | "api_
 
   if (backend === "openrouter") {
     // Unknown OpenRouter model → caps of the current flagship (2.5).
-    return SEEDANCE_CAPS_BY_MODEL[id] ?? seedanceCaps(id);
+    return OPENROUTER_CAPS_BY_MODEL[id] ?? openRouterCaps(id);
   }
 
   if (backend === "xai") return XAI_CAPS;

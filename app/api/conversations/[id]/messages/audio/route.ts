@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { closeController } from "@/lib/sse-close";
 import {
@@ -141,7 +142,7 @@ export async function POST(
       });
     }
 
-    // Resolver el modelo efectivo desde project_generation_models ANTES del
+    // Resolver el modelo efectivo desde la lista global (lib/model-catalog.ts) ANTES del
     // stream: el api_backend del modelo elegido decide el engine TTS
     // (chirp = Google Cloud TTS Chirp 3 HD, resto = Gemini TTS).
     let effectiveModelId = conversation.model_model_id;
@@ -158,12 +159,11 @@ export async function POST(
           m.model_id as model_model_id,
           m.api_backend as model_api_backend,
           m.cost_audio_per_minute
-        FROM project_generation_models pgm
+        FROM ${MODEL_CATALOG_SQL} pgm
         JOIN models m ON pgm.model_id = m.id
-        JOIN project_generation_config pgc ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-        WHERE pgm.project_id = ? AND pgm.generation_type = ? AND pgc.is_enabled = 1
+        WHERE pgm.generation_type = ?
         ORDER BY pgm.sort_order ASC
-      `, [conversation.project_id, generationType]);
+      `, [generationType]);
 
       if (projectModels.length > 0) {
         const selectedRow = projectModels.find((m: RowDataPacket) => selected_model_id && m.model_id === selected_model_id);

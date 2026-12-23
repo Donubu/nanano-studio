@@ -19,12 +19,6 @@ interface Client {
   name: string;
 }
 
-interface Template {
-  id: number;
-  name: string;
-  description: string | null;
-}
-
 interface CreateProjectDialogProps {
   onProjectCreated: (projectId: number) => void;
   // Cliente preseleccionado (p. ej. el cliente activo en el chat).
@@ -52,14 +46,12 @@ export function CreateProjectDialog({
     onOpenChange?.(v);
   };
   const [clients, setClients] = useState<Client[]>([]);
-  const [templates, setTemplates] = useState<Template[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
     title: "",
     description: "",
     client_id: "",
-    template_id: "",
   });
 
   useEffect(() => {
@@ -68,11 +60,7 @@ export function CreateProjectDialog({
     if (defaultClientId) {
       setForm((f) => (f.client_id ? f : { ...f, client_id: String(defaultClientId) }));
     }
-    // Fetch clients and templates when dialog opens
     fetch("/api/clients").then(r => r.json()).then(setClients).catch(() => {});
-    fetch("/api/admin/templates").then(r => r.json()).then((data) => {
-      if (Array.isArray(data)) setTemplates(data);
-    }).catch(() => {});
   }, [open]);
 
   const handleSubmit = async () => {
@@ -103,21 +91,8 @@ export function CreateProjectDialog({
 
       const project = await res.json();
 
-      // Apply template if selected
-      if (form.template_id) {
-        try {
-          await fetch(`/api/admin/templates/${form.template_id}/apply`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ project_id: project.id }),
-          });
-        } catch (err) {
-          console.error("Error applying template:", err);
-        }
-      }
-
       setOpen(false);
-      setForm({ title: "", description: "", client_id: "", template_id: "" });
+      setForm({ title: "", description: "", client_id: "" });
       onProjectCreated(project.id as number);
     } catch {
       setError("Error al crear proyecto");
@@ -149,7 +124,7 @@ export function CreateProjectDialog({
         <DialogHeader>
           <DialogTitle>Nuevo Proyecto</DialogTitle>
           <DialogDescription>
-            Crea un nuevo proyecto y asígnalo a un cliente.
+            Parte con todos los modelos disponibles.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
@@ -183,26 +158,6 @@ export function CreateProjectDialog({
               ))}
             </select>
           </div>
-          {templates.length > 0 && (
-            <div>
-              <label className="text-sm font-medium mb-1.5 block">Template</label>
-              <select
-                className="w-full bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm"
-                value={form.template_id}
-                onChange={(e) => setForm({ ...form, template_id: e.target.value })}
-              >
-                <option value="">Sin template</option>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}{t.description ? ` — ${t.description}` : ""}
-                  </option>
-                ))}
-              </select>
-              <p className="text-xs text-muted-foreground mt-1">
-                Aplica una configuración predefinida de tipos y modelos.
-              </p>
-            </div>
-          )}
           {error && (
             <p className="text-sm text-red-500">{error}</p>
           )}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { RowDataPacket } from "mysql2";
 import { extractStyleFromImages } from "@/lib/style-extractor";
 
@@ -80,15 +81,10 @@ export async function POST(
       const [defaultRows] = await pool.execute<ModelRow[]>(
         `SELECT m.id, m.model_id, m.display_name, m.api_backend
          FROM models m
-         INNER JOIN project_generation_models pgm ON pgm.model_id = m.id
-         INNER JOIN project_generation_config pgc
-           ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
-         WHERE pgm.project_id = ?
-           AND pgm.generation_type = 'text'
-           AND pgc.is_enabled = 1
+         INNER JOIN ${MODEL_CATALOG_SQL} pgm ON pgm.model_id = m.id
+         WHERE pgm.generation_type = 'text'
          ORDER BY pgm.is_default DESC, pgm.sort_order ASC, m.id ASC
-         LIMIT 1`,
-        [conversation.project_id]
+         LIMIT 1`
       );
       if (defaultRows.length > 0) {
         modelString = defaultRows[0].model_id;

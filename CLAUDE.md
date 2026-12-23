@@ -10,9 +10,10 @@ Multi-provider AI generation platform for text, images, video, audio, and music.
 - **Queue**: BullMQ + Redis for async generation jobs
 - **Storage**: Google Cloud Storage for generated files (public `storage.googleapis.com` URLs). NOTE: `lib/s3.ts` keeps S3-named exports (`uploadToS3`, etc.) for compatibility but uses `@google-cloud/storage` internally. Auth via `GOOGLE_APPLICATION_CREDENTIALS` (service account JSON)
 - **AI Providers**:
-  - Google Gemini API / Vertex AI (text streaming, Imagen 4 images, VEO video, Chirp 3 HD TTS, Lyria 4 music). VEO 3.1 solo existe en Vertex desde 2026-10-22 (`api_backend='vertex'`)
+  - Google Gemini API / Vertex AI (text streaming, imágenes Nano Banana, VEO video, Chirp 3 HD TTS, Lyria 4 music). VEO 3.1 solo existe en Vertex desde 2026-10-22 (`api_backend='vertex'`)
   - Google Gemini Omni (`api_backend='omni'`, video via interactions API — `lib/omni-video.ts`)
-  - xAI Grok (Grok Imagine Video), Kling (v3 Omni / v2.6), OpenRouter (ByteDance Seedance 2.5 / 2.0 Fast — caps y pricing por modelo en `lib/openrouter-video-caps.ts`)
+  - Kling (v3 Omni), OpenRouter (ByteDance Seedance 2.6, Alibaba HappyWan y HappyWan Prime — caps, pricing por token o por segundo y cómo se nombran las referencias, por modelo, en `lib/openrouter-video-caps.ts`)
+  - Retirados el 2026-12-22 (migraciones 147 y 148; el código de cada proveedor sigue): Imagen 4, Grok (imagen y video), Kling Omni Image, Kling v2.6, Gemini 3 Flash, Seedance 2.5 y 2.0 Fast
 - **UI**: Tailwind CSS, Radix UI primitives, Lucide icons
 - **Deployment**: Coolify on AWS EC2 (m5.2xlarge) — Docker Compose stack behind Coolify's Traefik proxy
 
@@ -148,7 +149,7 @@ docker-compose.coolify.yml  # Production stack (Coolify): web + 3 workers + redi
 - MySQL with migration system (numbered SQL files in `scripts/migrations/`)
 - Soft delete on conversations (`deleted_at`)
 - `project_users` links users to projects with roles (its monthly-limit columns are legacy and NOT enforced; the real quota is the per-client credit system in `lib/client-credits.ts`)
-- `project_generation_config` (enabled flag) + `project_generation_models` (N models per project per generation type, with label/sort_order/is_default — no quality tiers)
+- Modelos: lista GLOBAL (`lib/model-catalog.ts`): todo modelo activo y no obsoleto está disponible en todos los proyectos; orden y predeterminado por tipo en `models.sort_order` / `models.is_default` (se cambia en /dashboard/models). Único filtro por usuario: OpenRouter (`users.can_use_openrouter`). `project_generation_config`, `project_generation_models` y `project_templates` quedaron sin uso (migración 146). `projects.created_by_user_id` guarda quién creó el proyecto
 - `models` table with `api_backend` field for per-model backend selection: `vertex`, `gemini`, `omni`, `xai`, `kling`, `openrouter`, `chirp`
 
 ### Generation Flow
@@ -189,6 +190,13 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - Herramientas en `lib/mcp/server.ts`; cubren todos los tipos de conversación. Generan llamando a las rutas de siempre por loopback (`app-client.ts`), como el usuario; los permisos por proyecto se verifican en `access.ts` porque varias rutas no lo hacen.
 - Cada generación es un trabajo en `mcp_jobs` (migración 142), porque Claude corta una llamada a los 4 minutos. `messages.prompt_message_id` guarda el prompt de cada resultado cuando se generan varios en paralelo.
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
+
+## Interfaz — menú superior, Inicio y Proyecto
+- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto; faltan Crear, Canvas y Administración). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
+- Tokens en `app/globals.css`: fondo casi negro, amarillo `--brand` como único acento. En oscuro `--primary` es el amarillo; en claro es casi negro (el amarillo no se lee sobre blanco), así que la acción principal usa `bg-brand`. Fuente Archivo; títulos con la utilidad `font-display`.
+- Pantallas sin proyecto (`HomeScreen`: inicio, canvas, proyectos) viven en "/" y se guardan en `history.state.homeScreen` para que funcione Atrás.
+- "Generar" en Inicio (`Composer` → `CreateRequest` → efecto `launch` de `chat-interface.tsx`): abre el proyecto, crea la pestaña, deja las opciones en el estado y recién ahí envía con `sendMessage`/`sendVideoMessage`/etc. Una opción nueva del compositor necesita su paso en ese efecto.
+- Portadas: `lib/conversation-covers.ts` (última imagen o video) vía `GET /api/projects/[id]/covers` y `GET /api/conversations/recent` (trabajos propios).
 
 ## Canvas — asistente IA ("Pídele a la IA")
 - Barra en la parte inferior del canvas (`components/canvas/canvas-ai-bar.tsx`). `POST /api/conversations/[id]/canvas/ai/assist` recibe el pedido + un snapshot compacto del canvas y llama a Gemini (`CANVAS_AI_ASSIST_MODEL`, default `gemini-3.8-flash`) vía `lib/production/gemini-json.ts`. Devuelve un plan validado, NO escribe el canvas.

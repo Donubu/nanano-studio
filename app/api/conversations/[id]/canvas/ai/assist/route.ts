@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { RowDataPacket } from "mysql2";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { MODEL_CATALOG_SQL } from "@/lib/model-catalog";
 import { generateJson } from "@/lib/production/gemini-json";
 import {
   MAX_ASSIST_INSTRUCTION_CHARS,
@@ -122,14 +123,10 @@ async function loadProjectModels(projectId: number | null): Promise<AssistModels
   if (!projectId) return {};
   const [rows] = await pool.execute<ModelRow[]>(
     `SELECT pgm.generation_type, m.id, m.model_id, m.display_name, m.api_backend, pgm.is_default
-     FROM project_generation_models pgm
-     JOIN project_generation_config pgc
-       ON pgc.project_id = pgm.project_id AND pgc.generation_type = pgm.generation_type
+     FROM ${MODEL_CATALOG_SQL} pgm
      JOIN models m ON m.id = pgm.model_id
-     WHERE pgm.project_id = ? AND pgc.is_enabled = 1 AND m.is_active = 1
-       AND pgm.generation_type IN ('text', 'image', 'video')
+     WHERE pgm.generation_type IN ('text', 'image', 'video')
      ORDER BY pgm.is_default DESC, pgm.sort_order ASC, m.id ASC`,
-    [projectId],
   );
   const out: AssistModels = {};
   for (const r of rows) {

@@ -9,7 +9,6 @@ import {
     LayoutDashboard,
     MessageSquare,
     Settings,
-    LayoutTemplate,
     Building2,
     FolderKanban,
     Cpu,
@@ -80,11 +79,6 @@ const menuItems: MenuItem[] = [
         title: "Modelos",
         href: "/dashboard/models",
         icon: Cpu,
-    },
-    {
-        title: "Templates",
-        href: "/dashboard/templates",
-        icon: LayoutTemplate,
     },
     {
         title: "Calculadora IA",
