@@ -2,8 +2,9 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 
-// Actividad y gasto: lo comparten el Resumen y la ficha de un proyecto.
+// Actividad y gasto: lo comparten el Resumen, Estadísticas y la ficha de un proyecto.
 
 export interface Pieces {
   estimatedCost: number;
@@ -29,7 +30,7 @@ export function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="font-display mt-1 text-[28px] leading-tight tabular-nums sm:text-4xl">{value}</dd>
+      <dd className="font-display mt-1 text-[28px] leading-tight tabular-nums 2xl:text-4xl">{value}</dd>
     </div>
   );
 }
@@ -47,22 +48,49 @@ export function Totals({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-/** Gasto por día, con los días sin actividad en cero. */
-export function DailyCost({ days, title = "Gasto por día" }: { days: Period["dailyStats"]; title?: string }) {
+export interface DayRange {
+  // AAAA-MM-DD, ambos incluidos.
+  from: string;
+  to: string;
+}
+
+// Con más días las barras no se distinguen: se suman por mes.
+const MAX_DAILY_BARS = 120;
+const localDate = (d: Date) => d.toLocaleDateString("en-CA");
+const parseDate = (date: string) => new Date(`${date}T12:00:00`);
+
+/** Un valor por día, con los días sin actividad en cero. Los períodos largos van por mes. */
+export function TimeChart({ days, range, title, format, empty }: {
+  days: { date: string; value: number }[];
+  range: DayRange;
+  title: string;
+  format: (value: number) => string;
+  empty: string;
+}) {
   const [hovered, setHovered] = useState<number | null>(null);
-  const bars = useMemo(() => {
-    const byDate = new Map(days.map((d) => [String(d.date).slice(0, 10), d.estimatedCost]));
-    return Array.from({ length: DAYS }, (_, i) => {
-      const day = new Date();
-      day.setDate(day.getDate() - (DAYS - 1 - i));
-      return { day, cost: byDate.get(day.toLocaleDateString("en-CA")) ?? 0 };
-    });
-  }, [days]);
-  const max = Math.max(...bars.map((b) => b.cost), 0);
-  const peak = bars.findIndex((b) => b.cost === max);
-  const shown = bars[hovered ?? peak];
-  const long = (d: Date) => d.toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long" });
-  const short = (d: Date) => d.toLocaleDateString("es-CL", { day: "numeric", month: "short" });
+  const { bars, monthly } = useMemo(() => {
+    const byDate = new Map(days.map((d) => [String(d.date).slice(0, 10), d.value]));
+    const list: { day: Date; value: number }[] = [];
+    for (const day = parseDate(range.from); localDate(day) <= range.to; day.setDate(day.getDate() + 1)) {
+      list.push({ day: new Date(day), value: byDate.get(localDate(day)) ?? 0 });
+    }
+    if (list.length <= MAX_DAILY_BARS) return { bars: list, monthly: false };
+    const months = new Map<string, { day: Date; value: number }>();
+    for (const { day, value } of list) {
+      const key = localDate(day).slice(0, 7);
+      const month = months.get(key);
+      if (month) month.value += value;
+      else months.set(key, { day, value });
+    }
+    return { bars: [...months.values()], monthly: true };
+  }, [days, range.from, range.to]);
+  const max = Math.max(...bars.map((b) => b.value), 0);
+  const peak = bars.findIndex((b) => b.value === max);
+  // Al cambiar de período puede quedar marcada una barra que ya no existe.
+  const active = hovered !== null && hovered < bars.length ? hovered : null;
+  const shown = bars[active ?? peak];
+  const long = (d: Date) => d.toLocaleDateString("es-CL", monthly ? { month: "long", year: "numeric" } : { weekday: "long", day: "numeric", month: "long" });
+  const short = (d: Date) => d.toLocaleDateString("es-CL", monthly ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" });
 
   return (
     <section>
@@ -70,32 +98,47 @@ export function DailyCost({ days, title = "Gasto por día" }: { days: Period["da
         <h2 className="font-display text-[22px]">{title}</h2>
         {max > 0 && (
           <p className="text-sm text-muted-foreground">
-            {hovered === null && "Día más alto: "}
-            {long(shown.day)}, <span className="font-semibold tabular-nums text-foreground">{usd(shown.cost)}</span>
+            {active === null && (monthly ? "Mes más alto: " : "Día más alto: ")}
+            {long(shown.day)}, <span className="font-semibold tabular-nums text-foreground">{format(shown.value)}</span>
           </p>
         )}
       </div>
       {max > 0 ? (
         <>
-          <div role="img" aria-label={`Gasto por día. El más alto fue el ${long(bars[peak].day)}, con ${usd(max)}.`} className="flex h-44 border-b" onMouseLeave={() => setHovered(null)}>
+          <div role="img" aria-label={`${title}. Lo más alto fue ${long(bars[peak].day)}, con ${format(max)}.`} className="flex h-44 border-b" onMouseLeave={() => setHovered(null)}>
             {bars.map((b, i) => (
-              <div key={i} onMouseEnter={() => setHovered(i)} className="flex h-full flex-1 items-end px-px sm:px-0.5">
+              <div key={i} onMouseEnter={() => setHovered(i)} className={cn("flex h-full min-w-0 flex-1 items-end", bars.length > 45 ? "px-px" : "px-px sm:px-0.5")}>
                 <div
-                  className={i === (hovered ?? peak) ? "w-full rounded-t bg-brand" : "w-full rounded-t bg-foreground/25"}
-                  style={{ height: b.cost > 0 ? `max(2px, ${(b.cost / max) * 100}%)` : 0 }}
+                  className={cn("mx-auto w-full max-w-16 rounded-t", i === (active ?? peak) ? "bg-brand" : "bg-foreground/25")}
+                  style={{ height: b.value > 0 ? `max(2px, ${(b.value / max) * 100}%)` : 0 }}
                 />
               </div>
             ))}
           </div>
           <div className="mt-2 flex justify-between text-[13px] text-muted-foreground">
             <span>{short(bars[0].day)}</span>
-            <span>Hoy</span>
+            <span>{!monthly && range.to === localDate(new Date()) ? "Hoy" : short(bars[bars.length - 1].day)}</span>
           </div>
         </>
       ) : (
-        <p className="text-muted-foreground">No hubo gasto en este período.</p>
+        <p className="text-muted-foreground">{empty}</p>
       )}
     </section>
+  );
+}
+
+/** Gasto por día de los últimos `DAYS` días. */
+export function DailyCost({ days, title = "Gasto por día" }: { days: Period["dailyStats"]; title?: string }) {
+  const from = new Date();
+  from.setDate(from.getDate() - (DAYS - 1));
+  return (
+    <TimeChart
+      title={title}
+      days={days.map((d) => ({ date: d.date, value: d.estimatedCost }))}
+      range={{ from: localDate(from), to: localDate(new Date()) }}
+      format={usd}
+      empty="No hubo gasto en este período."
+    />
   );
 }
 

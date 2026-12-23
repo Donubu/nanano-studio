@@ -14,9 +14,9 @@ export const RESULT_KINDS = ["imagen", "video", "audio", "musica"] as const;
 export type ResultKind = (typeof RESULT_KINDS)[number];
 
 const FILE_COLUMN: Record<ResultKind, string> = { imagen: "image_url", video: "video_url", audio: "audio_url", musica: "music_url" };
-const UPLOADED = "Archivo subido:";
+export const UPLOADED = "Archivo subido:";
 // Lo que la app agrega al prompt cuando hay referencias: no es del usuario.
-const REFERENCE_NOTE = "[Imágenes de referencia adjuntas";
+export const REFERENCE_NOTE = "[Imágenes de referencia adjuntas";
 // Tope por consulta: una búsqueda muy amplia no puede cargar la base.
 const HINT = "/*+ MAX_EXECUTION_TIME(12000) */";
 const MAX_PROMPTS = 1500;
