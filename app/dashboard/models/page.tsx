@@ -297,7 +297,7 @@ export default function ModelsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Modelos</h1>
+          <h1 className="font-display text-[32px] leading-tight">Modelos</h1>
           <p className="text-muted-foreground">
             Todo modelo activo queda disponible en todos los proyectos. Los de OpenRouter, solo para los usuarios que tú habilites.
           </p>

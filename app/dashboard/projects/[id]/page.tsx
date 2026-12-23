@@ -485,7 +485,7 @@ export default function ProjectDetailPage() {
           </Button>
           <div>
             <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold">{project.title}</h1>
+              <h1 className="font-display text-[32px] leading-tight">{project.title}</h1>
               <Badge className={statusColors[project.status]}>
                 {statusLabels[project.status]}
               </Badge>

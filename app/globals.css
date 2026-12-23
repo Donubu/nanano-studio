@@ -169,3 +169,9 @@
 html {
   scrollbar-gutter: stable;
 }
+
+/* Con el espacio ya reservado, la compensación que agregan los menús y ventanas
+   de Radix al bloquear el scroll corría la página hacia la izquierda. */
+html body[data-scroll-locked] {
+  margin-right: 0 !important;
+}

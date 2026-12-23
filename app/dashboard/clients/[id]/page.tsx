@@ -185,7 +185,7 @@ export default function ClientDetailPage() {
             </div>
           )}
           <div>
-            <h1 className="text-2xl font-bold">{client.name}</h1>
+            <h1 className="font-display text-[32px] leading-tight">{client.name}</h1>
             <p className="text-sm text-muted-foreground">
               Registrado el {formatDateLocal(client.created_at)}
             </p>

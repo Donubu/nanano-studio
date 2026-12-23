@@ -194,11 +194,17 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
 
 ## Interfaz — menú superior, Inicio y Proyecto
-- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; falta Administración). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
+- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto, la ayuda para crear y Canvas; Administración en curso: base, Resumen, Proyectos, Clientes y Usuarios). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
 - Tokens en `app/globals.css`: fondo casi negro, amarillo `--brand` como único acento. En oscuro `--primary` es el amarillo; en claro es casi negro (el amarillo no se lee sobre blanco), así que la acción principal usa `bg-brand`. Fuente Archivo; títulos con la utilidad `font-display`.
 - Pantallas sin proyecto (`HomeScreen`: inicio, canvas, proyectos) viven en "/" y se guardan en `history.state.homeScreen` para que funcione Atrás.
 - "Generar" en Inicio (`Composer` → `CreateRequest` → efecto `launch` de `chat-interface.tsx`): abre el proyecto, crea la pestaña, deja las opciones en el estado y recién ahí envía con `sendMessage`/`sendVideoMessage`/etc. Una opción nueva del compositor necesita su paso en ese efecto.
 - Portadas: `lib/conversation-covers.ts` (última imagen o video) vía `GET /api/projects/[id]/covers` y `GET /api/conversations/recent` (trabajos propios).
+
+## Administración — piezas comunes
+- `components/dashboard/ui.tsx`: `PageHeader`, `BrandButton` (una acción principal por pantalla), `QuietButton`, `SearchField`, `FilterTabs`, `StatusTag` (punto de color + texto), `SortHead`, `RowMenu` (⋯), `Field`, `SwitchRow`, `FormError`, `dialogClass`. Las pantallas nuevas o rediseñadas usan estas piezas, sin colores por tipo.
+- Secciones agrupadas en `components/dashboard/sidebar.tsx` (`GROUPS`); bajo `lg` son un desplegable (`MobileSections`). El menú de la cuenta es el del estudio (`components/studio/account-menu.tsx`).
+- Resumen (`/dashboard`): últimos 30 días desde `/api/dashboard/analytics` y totales desde `/api/dashboard/stats`.
+- `generation_count` de `GET /api/projects` viene fijo en 0 (no se recorren los mensajes): usar `conversation_count` y `last_message_at`.
 
 ## Dirección visual y "Mejorar prompt"
 - `lib/look.ts` (puro, con tests) es el catálogo de opciones (movimiento solo en video, plano, ángulo, lente, luz, estilo, efectos). Lo elegido se agrega al final del prompt ("Dirección visual: …; ….") al enviar, así sirve con cualquier modelo; al reutilizar un prompt, `splitPrompt` lo vuelve a dejar como opciones. Cambiar el `text` de una opción impide reconocerla en prompts antiguos.

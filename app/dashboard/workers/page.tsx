@@ -227,7 +227,7 @@ export default function WorkersPage() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold">Workers</h1>
+        <h1 className="font-display text-[32px] leading-tight">Workers</h1>
         <p className="text-muted-foreground text-sm mt-1">
           Monitoreo de cola de generaciones en tiempo real
         </p>

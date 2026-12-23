@@ -236,7 +236,7 @@ export default function AnalyticsPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
+          <h1 className="font-display text-[32px] leading-tight flex items-center gap-2">
             <BarChart3 className="h-6 w-6 text-primary" />
             Estadísticas
           </h1>

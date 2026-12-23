@@ -219,7 +219,7 @@ export default function DashboardCalculadoraPage() {
       <div className="flex items-center gap-3 mb-6">
         <Calculator className="h-8 w-8 text-primary" />
         <div>
-          <h1 className="text-2xl font-bold">Calculadora IA - Configuración</h1>
+          <h1 className="font-display text-[32px] leading-tight">Calculadora IA - Configuración</h1>
           <p className="text-muted-foreground text-sm">Valores predeterminados para presupuestos</p>
         </div>
       </div>

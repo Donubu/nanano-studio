@@ -1,29 +1,29 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { EyeOff, Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import {
+  BrandButton,
+  ClientMark,
+  EmptyRow,
+  Field,
+  FormError,
+  PageHeader,
+  PageLoading,
+  QuietButton,
+  RowMenu,
+  SearchField,
+  SwitchRow,
+  dialogClass,
+  fieldClass,
+} from "@/components/dashboard/ui";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Plus, Pencil, Trash2, Loader2, Upload, Building2, Eye, EyeOff, Star, Home, Image as ImageLucide, Video, Infinity as InfinityIcon } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import Image from "next/image";
-import { formatDateLocal } from "@/lib/utils";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn, formatDateLocal } from "@/lib/utils";
 
 interface Client {
   id: number;
@@ -44,6 +44,9 @@ interface ProjectOption {
   title: string;
 }
 
+const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+const quota = (limit: number | null) => (limit === null ? "Sin límite" : limit === 0 ? "Bloqueado" : `${limit.toLocaleString("es-CL")} al mes`);
+
 export default function ClientsPage() {
   const router = useRouter();
   const [clients, setClients] = useState<Client[]>([]);
@@ -56,6 +59,7 @@ export default function ClientsPage() {
   const [clientProjects, setClientProjects] = useState<ProjectOption[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -97,8 +101,7 @@ export default function ClientsPage() {
     setIsDialogOpen(true);
   };
 
-  const openEditDialog = (e: React.MouseEvent, client: Client) => {
-    e.stopPropagation();
+  const openEditDialog = (client: Client) => {
     setEditingClient(client);
     setFormData({ name: client.name, slug: client.slug || "", logo: client.logo || "", hidden: !!client.hidden, is_internal: !!client.is_internal, default_project_id: client.default_project_id });
     setError("");
@@ -106,9 +109,9 @@ export default function ClientsPage() {
     setIsDialogOpen(true);
   };
 
-  const openDeleteDialog = (e: React.MouseEvent, client: Client) => {
-    e.stopPropagation();
+  const openDeleteDialog = (client: Client) => {
     setDeletingClient(client);
+    setError("");
     setIsDeleteDialogOpen(true);
   };
 
@@ -189,378 +192,135 @@ export default function ClientsPage() {
         fetchClients();
       } else {
         const data = await res.json();
-        alert(data.error || "Error al eliminar");
+        setError(data.error || "No se pudo eliminar");
       }
     } catch (err) {
       console.error("Error:", err);
-      alert("Error de conexión");
+      setError("Error de conexión");
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
+  if (loading) return <PageLoading />;
+
+  const rows = clients.filter((c) => plain(`${c.name} ${c.slug ?? ""}`).includes(plain(query.trim())));
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Clientes</h1>
-          <p className="text-muted-foreground">
-            Gestiona los clientes de tus proyectos
-          </p>
-        </div>
-        <Button onClick={openCreateDialog} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Agregar Cliente
-        </Button>
-      </div>
+      <PageHeader title="Clientes" description="Marcas, cuotas y kits de cada cliente">
+        <SearchField value={query} onChange={setQuery} label="Buscar cliente" />
+        <BrandButton onClick={openCreateDialog}>
+          <Plus aria-hidden /> Crear cliente
+        </BrandButton>
+      </PageHeader>
 
-      <div className="bg-card rounded-xl border border-border/50 overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow className="border-border/50 hover:bg-transparent">
-              <TableHead className="text-muted-foreground w-[80px]">Logo</TableHead>
-              <TableHead className="text-muted-foreground">Nombre</TableHead>
-              <TableHead className="text-muted-foreground text-center">Proyectos</TableHead>
-              <TableHead className="text-muted-foreground">Cuota mensual</TableHead>
-              <TableHead className="text-muted-foreground">Fecha de registro</TableHead>
-              <TableHead className="w-[100px] text-muted-foreground">Acciones</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {clients.length === 0 ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
-                  No hay clientes registrados
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Cliente</TableHead>
+            <TableHead className="text-right">Proyectos</TableHead>
+            <TableHead>Cuota de imágenes</TableHead>
+            <TableHead>Cuota de videos</TableHead>
+            <TableHead>Creado</TableHead>
+            <TableHead className="w-14"><span className="sr-only">Acciones</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.length === 0 && <EmptyRow colSpan={6}>{clients.length === 0 ? "Todavía no hay clientes." : "Ningún cliente coincide."}</EmptyRow>}
+          {rows.map((client) => (
+            <TableRow key={client.id} onClick={() => router.push(`/dashboard/clients/${client.id}`)} className="cursor-pointer">
+              <TableCell>
+                <div className="flex items-center gap-3">
+                  <ClientMark name={client.name} logo={client.logo} className="h-10 w-10" />
+                  <Link href={`/dashboard/clients/${client.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:underline">
+                    {client.name}
+                  </Link>
+                  {!!client.is_internal && <span className="text-[13px] text-muted-foreground">Interno</span>}
+                  {!!client.hidden && <EyeOff className="h-3.5 w-3.5 text-muted-foreground" aria-label="Oculto" />}
+                </div>
+              </TableCell>
+              <TableCell className="text-right tabular-nums">{client.project_count}</TableCell>
+              {[client.monthly_image_limit, client.monthly_video_limit].map((limit, i) => (
+                <TableCell key={i} className={cn("tabular-nums", limit === null && "text-muted-foreground", limit === 0 && "font-semibold text-destructive")}>
+                  {quota(limit)}
                 </TableCell>
-              </TableRow>
-            ) : (
-              clients.map((client) => (
-                <TableRow
-                  key={client.id}
-                  className="border-border/50 hover:bg-accent/50"
-                >
-                  <TableCell>
-                    {client.logo ? (
-                      <Image
-                        src={client.logo}
-                        alt={client.name}
-                        width={40}
-                        height={40}
-                        className="rounded-lg object-cover"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-lg bg-accent flex items-center justify-center">
-                        <Building2 className="h-5 w-5 text-muted-foreground" />
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell className="font-medium">
-                    <span className="flex items-center gap-2">
-                      {client.name}
-                      {!!client.is_internal && (
-                        <Badge variant="outline" className="text-xs border-blue-500/30 text-blue-400 gap-1">
-                          <Home className="h-3 w-3" />
-                          Interno
-                        </Badge>
-                      )}
-                      {!!client.hidden && (
-                        <span title="Oculto"><EyeOff className="h-4 w-4 text-orange-400" /></span>
-                      )}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-center">{client.project_count}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-3 text-xs">
-                      <span
-                        className="inline-flex items-center gap-1 text-muted-foreground"
-                        title={`Imágenes: ${
-                          client.monthly_image_limit === null
-                            ? "ilimitado"
-                            : client.monthly_image_limit === 0
-                              ? "bloqueado"
-                              : `${client.monthly_image_limit} al mes`
-                        }`}
-                      >
-                        <ImageLucide className="h-3.5 w-3.5 text-purple-400" />
-                        {client.monthly_image_limit === null ? (
-                          <InfinityIcon className="h-3 w-3" />
-                        ) : (
-                          <span className={client.monthly_image_limit === 0 ? "text-red-400" : "text-foreground"}>
-                            {client.monthly_image_limit}
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className="inline-flex items-center gap-1 text-muted-foreground"
-                        title={`Videos: ${
-                          client.monthly_video_limit === null
-                            ? "ilimitado"
-                            : client.monthly_video_limit === 0
-                              ? "bloqueado"
-                              : `${client.monthly_video_limit} al mes`
-                        }`}
-                      >
-                        <Video className="h-3.5 w-3.5 text-orange-400" />
-                        {client.monthly_video_limit === null ? (
-                          <InfinityIcon className="h-3 w-3" />
-                        ) : (
-                          <span className={client.monthly_video_limit === 0 ? "text-red-400" : "text-foreground"}>
-                            {client.monthly_video_limit}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {formatDateLocal(client.created_at)}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 hover:bg-accent"
-                        onClick={() => router.push(`/dashboard/clients/${client.id}`)}
-                      >
-                        <Eye className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 hover:bg-accent"
-                        onClick={(e) => openEditDialog(e, client)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 hover:bg-red-500/10"
-                        onClick={(e) => openDeleteDialog(e, client)}
-                      >
-                        <Trash2 className="h-4 w-4 text-red-400" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+              <TableCell className="text-muted-foreground">{formatDateLocal(client.created_at)}</TableCell>
+              <TableCell onClick={(e) => e.stopPropagation()} className="cursor-default text-right">
+                <RowMenu label={`Acciones de ${client.name}`}>
+                  <DropdownMenuItem onClick={() => openEditDialog(client)}><Pencil aria-hidden /> Editar</DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => openDeleteDialog(client)}><Trash2 aria-hidden /> Eliminar</DropdownMenuItem>
+                </RowMenu>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
 
-      {/* Dialog para crear/editar */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
+        <DialogContent className={dialogClass}>
           <DialogHeader>
-            <DialogTitle>
-              {editingClient ? "Editar Cliente" : "Agregar Cliente"}
-            </DialogTitle>
-            <DialogDescription>
-              {editingClient
-                ? "Modifica los datos del cliente"
-                : "Ingresa los datos del nuevo cliente"}
-            </DialogDescription>
+            <DialogTitle>{editingClient ? "Editar cliente" : "Crear cliente"}</DialogTitle>
+            <DialogDescription className="sr-only">Datos del cliente</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSubmit}>
-            <div className="space-y-4 py-4">
-              {error && (
-                <div className="bg-red-500/10 text-red-400 p-3 rounded-lg text-sm border border-red-500/20">
-                  {error}
-                </div>
-              )}
-
-              {/* Logo upload */}
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Logo</label>
-                <div className="flex items-center gap-4">
-                  {formData.logo ? (
-                    <Image
-                      src={formData.logo}
-                      alt="Logo preview"
-                      width={64}
-                      height={64}
-                      className="rounded-lg object-cover"
-                    />
-                  ) : (
-                    <div className="w-16 h-16 rounded-lg bg-muted flex items-center justify-center">
-                      <Building2 className="h-8 w-8 text-muted-foreground" />
-                    </div>
-                  )}
-                  <div>
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      onChange={handleFileUpload}
-                      accept="image/*"
-                      className="hidden"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
-                      className="border-border/50"
-                    >
-                      {uploading ? (
-                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      ) : (
-                        <Upload className="h-4 w-4 mr-2" />
-                      )}
-                      Subir imagen
-                    </Button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Nombre *</label>
-                <Input
-                  type="text"
-                  placeholder="Nombre del cliente"
-                  value={formData.name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, name: e.target.value })
-                  }
-                  required
-                  className="bg-muted border-border/50"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Slug</label>
-                <Input
-                  type="text"
-                  placeholder="ej: lipigas"
-                  value={formData.slug}
-                  onChange={(e) =>
-                    setFormData({ ...formData, slug: e.target.value.toLowerCase() })
-                  }
-                  className="bg-muted border-border/50 font-mono"
-                />
-                <p className="text-xs text-muted-foreground">
-                  El mismo identificador que usa la marca en Practicante. Con él se trae su guía de marca.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="client-hidden"
-                  checked={formData.hidden}
-                  onChange={(e) =>
-                    setFormData({ ...formData, hidden: e.target.checked })
-                  }
-                  className="rounded border-border/50"
-                />
-                <label htmlFor="client-hidden" className="text-sm font-medium flex items-center gap-1.5">
-                  <EyeOff className="h-3.5 w-3.5 text-orange-400" />
-                  Oculto
-                </label>
-                <span className="text-xs text-muted-foreground">
-                  (Solo visible para administradores)
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="client-internal"
-                  checked={formData.is_internal}
-                  onChange={(e) =>
-                    setFormData({ ...formData, is_internal: e.target.checked })
-                  }
-                  className="rounded border-border/50"
-                />
-                <label htmlFor="client-internal" className="text-sm font-medium flex items-center gap-1.5">
-                  <Home className="h-3.5 w-3.5 text-blue-400" />
-                  Cliente Interno
-                </label>
-                <span className="text-xs text-muted-foreground">
-                  (Espacios personales de usuarios se crean aqui)
-                </span>
-              </div>
-
-              {editingClient && clientProjects.length > 0 && (
-                <div className="space-y-2">
-                  <label className="text-sm font-medium flex items-center gap-1.5">
-                    <Star className="h-3.5 w-3.5 text-yellow-500" />
-                    Proyecto día a día
-                  </label>
-                  <select
-                    className="w-full bg-muted border border-border/50 rounded-lg px-3 py-2 text-sm"
-                    value={formData.default_project_id ?? ""}
-                    onChange={(e) =>
-                      setFormData({ ...formData, default_project_id: e.target.value ? Number(e.target.value) : null })
-                    }
-                  >
-                    <option value="">Ninguno</option>
-                    {clientProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-muted-foreground">
-                    Aparecerá destacado y primero en la lista de proyectos
-                  </p>
-                </div>
-              )}
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <FormError>{error}</FormError>
+            <div className="flex items-center gap-4">
+              <ClientMark name={formData.name || "?"} logo={formData.logo || null} className="h-16 w-16 rounded-xl text-xl" />
+              <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept="image/*" className="hidden" />
+              <QuietButton type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                {uploading ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
+                {formData.logo ? "Cambiar logo" : "Subir logo"}
+              </QuietButton>
+            </div>
+            <Field label="Nombre">
+              <input required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className={fieldClass} />
+            </Field>
+            <Field label="Identificador (slug)" hint="El mismo que usa la marca en Practicante. Con él se trae su guía de marca.">
+              <input placeholder="ej: lipigas" value={formData.slug} onChange={(e) => setFormData({ ...formData, slug: e.target.value.toLowerCase() })} className={cn(fieldClass, "font-mono")} />
+            </Field>
+            {editingClient && clientProjects.length > 0 && (
+              <Field label="Proyecto día a día" hint="Aparece destacado y primero en la lista de proyectos.">
+                <select
+                  value={formData.default_project_id ?? ""}
+                  onChange={(e) => setFormData({ ...formData, default_project_id: e.target.value ? Number(e.target.value) : null })}
+                  className={fieldClass}
+                >
+                  <option value="">Ninguno</option>
+                  {clientProjects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.title}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <div>
+              <SwitchRow label="Ocultar cliente" hint="Solo lo ven los administradores" checked={formData.hidden} onChange={(hidden) => setFormData({ ...formData, hidden })} />
+              <SwitchRow label="Cliente interno" hint="Acá se crean los espacios personales de los usuarios" checked={formData.is_internal} onChange={(is_internal) => setFormData({ ...formData, is_internal })} />
             </div>
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setIsDialogOpen(false)}
-                className="border-border/50"
-              >
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={saving}>
-                {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {editingClient ? "Guardar" : "Agregar"}
-              </Button>
+              <QuietButton type="button" onClick={() => setIsDialogOpen(false)}>Cancelar</QuietButton>
+              <BrandButton type="submit" disabled={saving}>
+                {saving && <Loader2 className="animate-spin" aria-hidden />}
+                {editingClient ? "Guardar" : "Crear cliente"}
+              </BrandButton>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* Dialog para confirmar eliminación */}
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <DialogContent className="bg-card border-border/50">
+        <DialogContent className={dialogClass}>
           <DialogHeader>
-            <DialogTitle>Eliminar Cliente</DialogTitle>
-            <DialogDescription>
-              ¿Estás seguro de que deseas eliminar a{" "}
-              <strong className="text-foreground">{deletingClient?.name}</strong>?
-              Los proyectos asociados quedarán sin cliente.
-            </DialogDescription>
+            <DialogTitle>¿Eliminar a {deletingClient?.name}?</DialogTitle>
+            <DialogDescription>Sus proyectos quedarán sin cliente.</DialogDescription>
           </DialogHeader>
+          <FormError>{error}</FormError>
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsDeleteDialogOpen(false)}
-              className="border-border/50"
-            >
-              Cancelar
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={saving}
-              className="bg-red-500 hover:bg-red-600"
-            >
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Eliminar
+            <QuietButton onClick={() => setIsDeleteDialogOpen(false)}>Cancelar</QuietButton>
+            <Button variant="destructive" onClick={handleDelete} disabled={saving} className="h-11 rounded-xl px-4 font-semibold">
+              {saving && <Loader2 className="animate-spin" aria-hidden />}
+              Eliminar cliente
             </Button>
           </DialogFooter>
         </DialogContent>

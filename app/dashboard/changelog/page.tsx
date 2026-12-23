@@ -274,7 +274,7 @@ export default function ChangelogPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Changelog</h1>
+          <h1 className="font-display text-[32px] leading-tight">Changelog</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Administra las novedades que se muestran a los usuarios
           </p>

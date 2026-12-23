@@ -265,7 +265,7 @@ export default function ConversationsPage() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+        <h1 className="font-display text-[32px] leading-tight flex items-center gap-2">
           <MessageSquare className="h-6 w-6 text-primary" />
           Conversaciones
         </h1>

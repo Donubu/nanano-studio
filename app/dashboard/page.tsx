@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, MessageSquare, FolderKanban, ImageIcon, Video, Music, Volume2, Loader2, Zap, DollarSign, Sparkles, Bot, Calculator, FileCheck, FileClock, FileX } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { PageHeader, PageLoading } from "@/components/dashboard/ui";
 
 interface DashboardStats {
   totalUsers: number;
@@ -20,474 +20,240 @@ interface DashboardStats {
   topazVideoCredits: number;
   totalModels: number;
   activeModels: number;
-  assignedModels: number;
   totalBudgets: number;
   draftBudgets: number;
   acceptedBudgets: number;
-  rejectedBudgets: number;
 }
 
+interface Pieces {
+  estimatedCost: number;
+  imageCount: number;
+  videoCount: number;
+}
+
+interface Period {
+  dailyStats: { date: string; estimatedCost: number }[];
+  userBreakdown: (Pieces & { userId: number; userName: string })[];
+  projectBreakdown: (Pieces & { projectId: number | null; projectName: string; clientName: string | null })[];
+  summary: Pieces & { conversationCount: number };
+}
+
+const TOP = 6;
+const DAYS = 30;
+const count = (n: unknown) => (Number(n) || 0).toLocaleString("es-CL");
+const usd = (n: unknown) => `US$${(Number(n) || 0).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const compact = (n: unknown) => new Intl.NumberFormat("es-CL", { notation: "compact", maximumFractionDigits: 1 }).format(Number(n) || 0);
+const pieces = (p: Pieces) => `${count(p.imageCount)} ${p.imageCount === 1 ? "imagen" : "imágenes"}, ${count(p.videoCount)} ${p.videoCount === 1 ? "video" : "videos"}`;
+
+const load = <T,>(url: string): Promise<T | null> =>
+  fetch(url)
+    .then((res) => (res.ok ? (res.json() as Promise<T>) : null))
+    .catch(() => null);
+
 export default function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<{ stats: DashboardStats | null; period: Period | null } | null>(null);
 
   useEffect(() => {
-    const fetchStats = async () => {
-      try {
-        const res = await fetch("/api/dashboard/stats");
-        if (res.ok) {
-          const data = await res.json();
-          setStats(data);
-        }
-      } catch (err) {
-        console.error("Error fetching stats:", err);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    Promise.all([load<DashboardStats>("/api/dashboard/stats"), load<Period>(`/api/dashboard/analytics?period=${DAYS}`)]).then(
+      ([stats, period]) => !cancelled && setData({ stats, period }),
+    );
+    return () => {
+      cancelled = true;
     };
-
-    fetchStats();
   }, []);
 
-  const formatNumber = (num: number) => {
-    if (num >= 1000000) {
-      return (num / 1000000).toFixed(1) + "M";
-    }
-    if (num >= 1000) {
-      return (num / 1000).toFixed(1) + "K";
-    }
-    return num.toString();
-  };
-
-  const formatCost = (cost: number) => {
-    const numCost = Number(cost) || 0;
-    if (numCost === 0) return "$0.00";
-    if (numCost < 0.01) return `$${numCost.toFixed(4)}`;
-    if (numCost < 1) return `$${numCost.toFixed(3)}`;
-    return `$${numCost.toFixed(2)}`;
-  };
+  if (!data) return <PageLoading />;
+  const { stats, period } = data;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Dashboard</h1>
-        <p className="text-muted-foreground">
-          Bienvenido a Puerto Studio
-        </p>
-      </div>
+    <div className="space-y-12">
+      <PageHeader title="Resumen" description={`Los últimos ${DAYS} días en Puerto Studio`} />
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Usuarios
-            </CardTitle>
-            <Users className="h-4 w-4 text-blue-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalUsers || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Usuarios registrados
-            </p>
-          </CardContent>
-        </Card>
+      {period ? (
+        <>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
+            <Figure label="Costo estimado" value={usd(period.summary.estimatedCost)} />
+            <Figure label="Imágenes" value={count(period.summary.imageCount)} />
+            <Figure label="Videos" value={count(period.summary.videoCount)} />
+            <Figure label="Conversaciones con actividad" value={count(period.summary.conversationCount)} />
+          </dl>
+          <DailyCost days={period.dailyStats} />
+          <div className="grid gap-x-12 gap-y-10 xl:grid-cols-2">
+            <Ranking
+              title="Proyectos con más gasto"
+              rows={period.projectBreakdown.slice(0, TOP).map((p) => ({
+                key: String(p.projectId ?? "sin-proyecto"),
+                name: p.projectName,
+                detail: p.clientName ?? undefined,
+                href: p.projectId ? `/dashboard/projects/${p.projectId}` : undefined,
+                pieces: pieces(p),
+                cost: p.estimatedCost,
+              }))}
+              more={{ href: "/dashboard/projects", label: "Ver todos los proyectos" }}
+            />
+            <Ranking
+              title="Personas con más gasto"
+              rows={period.userBreakdown.slice(0, TOP).map((u) => ({ key: String(u.userId), name: u.userName, pieces: pieces(u), cost: u.estimatedCost }))}
+              more={{ href: "/dashboard/analytics", label: "Ver estadísticas" }}
+            />
+          </div>
+        </>
+      ) : (
+        <p className="text-muted-foreground">No se pudo cargar la actividad reciente. Recarga la página.</p>
+      )}
 
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Proyectos
-            </CardTitle>
-            <FolderKanban className="h-4 w-4 text-yellow-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalProjects || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Proyectos activos
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Conversaciones
-            </CardTitle>
-            <MessageSquare className="h-4 w-4 text-green-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalConversations || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Chats totales
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Imágenes
-            </CardTitle>
-            <ImageIcon className="h-4 w-4 text-purple-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalImages || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Generadas
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Videos
-            </CardTitle>
-            <Video className="h-4 w-4 text-orange-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalVideos || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Generados
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Música
-            </CardTitle>
-            <Music className="h-4 w-4 text-teal-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalMusic || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Generadas
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Audio
-            </CardTitle>
-            <Volume2 className="h-4 w-4 text-pink-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalAudio || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Generados
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Audio HD
-            </CardTitle>
-            <Volume2 className="h-4 w-4 text-rose-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalAudioHd || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Chirp 3 HD
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Models & Calculadora Section */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Modelos
-            </CardTitle>
-            <Bot className="h-4 w-4 text-indigo-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                <>{stats?.activeModels || 0} <span className="text-sm font-normal text-muted-foreground">/ {stats?.totalModels || 0}</span></>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Activos / Total
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Cotizaciones
-            </CardTitle>
-            <Calculator className="h-4 w-4 text-blue-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(stats?.totalBudgets || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Calculadora IA
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Aprobadas
-            </CardTitle>
-            <FileCheck className="h-4 w-4 text-green-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                stats?.acceptedBudgets || 0
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Cotizaciones aceptadas
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Pendientes
-            </CardTitle>
-            <FileClock className="h-4 w-4 text-yellow-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-yellow-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                stats?.draftBudgets || 0
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Cotizaciones en borrador
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Cost & Topaz Section */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 max-w-4xl">
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Costo Total
-            </CardTitle>
-            <DollarSign className="h-4 w-4 text-green-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatCost(stats?.totalEstimatedCost || 0)
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              USD estimado
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Topaz Imagen
-            </CardTitle>
-            <Sparkles className="h-4 w-4 text-purple-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-purple-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(Number(stats?.topazImageCredits || 0))
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Créditos usados
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Topaz Video
-            </CardTitle>
-            <Sparkles className="h-4 w-4 text-orange-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-orange-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(Number(stats?.topazVideoCredits || 0))
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Créditos usados
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border/50">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Topaz Total
-            </CardTitle>
-            <Sparkles className="h-4 w-4 text-cyan-400" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-cyan-400">
-              {loading ? (
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              ) : (
-                formatNumber(Number(stats?.topazImageCredits || 0) + Number(stats?.topazVideoCredits || 0))
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Créditos totales
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Token Usage Section */}
-      <div>
-        <h2 className="text-lg font-semibold mb-3">Uso de Tokens</h2>
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card className="bg-card border-border/50">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
-                Tokens Input
-              </CardTitle>
-              <Zap className="h-4 w-4 text-cyan-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {loading ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                ) : (
-                  formatNumber(stats?.totalTokensInput || 0)
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Tokens de entrada
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-card border-border/50">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
-                Tokens Output
-              </CardTitle>
-              <Zap className="h-4 w-4 text-pink-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {loading ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                ) : (
-                  formatNumber(stats?.totalTokensOutput || 0)
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Tokens de salida
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className="bg-card border-border/50">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
-                Total Tokens
-              </CardTitle>
-              <Zap className="h-4 w-4 text-amber-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {loading ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                ) : (
-                  formatNumber(Number(stats?.totalTokensInput || 0) + Number(stats?.totalTokensOutput || 0))
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Input + Output
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+      {stats ? (
+        <section>
+          <h2 className="font-display mb-4 text-[22px]">Desde el comienzo</h2>
+          <div className="grid gap-x-12 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
+            <Totals
+              rows={[
+                ["Costo estimado", usd(stats.totalEstimatedCost)],
+                ["Usuarios", count(stats.totalUsers)],
+                ["Proyectos", count(stats.totalProjects)],
+                ["Conversaciones", count(stats.totalConversations)],
+                ["Modelos activos", `${count(stats.activeModels)} de ${count(stats.totalModels)}`],
+              ]}
+            />
+            <Totals
+              rows={[
+                ["Imágenes", count(stats.totalImages)],
+                ["Videos", count(stats.totalVideos)],
+                ["Música", count(stats.totalMusic)],
+                ["Audio", count(stats.totalAudio)],
+                ["Audio Chirp 3 HD", count(stats.totalAudioHd)],
+              ]}
+            />
+            <Totals
+              rows={[
+                ["Tokens de entrada", compact(stats.totalTokensInput)],
+                ["Tokens de salida", compact(stats.totalTokensOutput)],
+                ["Créditos Topaz en imágenes", count(stats.topazImageCredits)],
+                ["Créditos Topaz en videos", count(stats.topazVideoCredits)],
+                ["Cotizaciones", `${count(stats.totalBudgets)} (${count(stats.acceptedBudgets)} aprobadas, ${count(stats.draftBudgets)} en borrador)`],
+              ]}
+            />
+          </div>
+        </section>
+      ) : (
+        <p className="text-muted-foreground">No se pudieron cargar los totales. Recarga la página.</p>
+      )}
     </div>
+  );
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-display mt-1 text-[28px] leading-tight tabular-nums sm:text-4xl">{value}</dd>
+    </div>
+  );
+}
+
+function Totals({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="text-right font-semibold tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Gasto por día, con los días sin actividad en cero. */
+function DailyCost({ days }: { days: Period["dailyStats"] }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const bars = useMemo(() => {
+    const byDate = new Map(days.map((d) => [String(d.date).slice(0, 10), d.estimatedCost]));
+    return Array.from({ length: DAYS }, (_, i) => {
+      const day = new Date();
+      day.setDate(day.getDate() - (DAYS - 1 - i));
+      return { day, cost: byDate.get(day.toLocaleDateString("en-CA")) ?? 0 };
+    });
+  }, [days]);
+  const max = Math.max(...bars.map((b) => b.cost), 0);
+  const peak = bars.findIndex((b) => b.cost === max);
+  const shown = bars[hovered ?? peak];
+  const long = (d: Date) => d.toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long" });
+  const short = (d: Date) => d.toLocaleDateString("es-CL", { day: "numeric", month: "short" });
+
+  return (
+    <section>
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <h2 className="font-display text-[22px]">Gasto por día</h2>
+        {max > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {hovered === null && "Día más alto: "}
+            {long(shown.day)}, <span className="font-semibold tabular-nums text-foreground">{usd(shown.cost)}</span>
+          </p>
+        )}
+      </div>
+      {max > 0 ? (
+        <>
+          <div role="img" aria-label={`Gasto por día. El más alto fue el ${long(bars[peak].day)}, con ${usd(max)}.`} className="flex h-44 border-b" onMouseLeave={() => setHovered(null)}>
+            {bars.map((b, i) => (
+              <div key={i} onMouseEnter={() => setHovered(i)} className="flex h-full flex-1 items-end px-px sm:px-0.5">
+                <div
+                  className={i === (hovered ?? peak) ? "w-full rounded-t bg-brand" : "w-full rounded-t bg-foreground/25"}
+                  style={{ height: b.cost > 0 ? `max(2px, ${(b.cost / max) * 100}%)` : 0 }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex justify-between text-[13px] text-muted-foreground">
+            <span>{short(bars[0].day)}</span>
+            <span>Hoy</span>
+          </div>
+        </>
+      ) : (
+        <p className="text-muted-foreground">No hubo gasto en este período.</p>
+      )}
+    </section>
+  );
+}
+
+interface RankingRow {
+  key: string;
+  name: string;
+  detail?: string;
+  href?: string;
+  pieces: string;
+  cost: number;
+}
+
+function Ranking({ title, rows, more }: { title: string; rows: RankingRow[]; more: { href: string; label: string } }) {
+  return (
+    <section>
+      <h2 className="font-display mb-2 text-[22px]">{title}</h2>
+      {rows.length === 0 && <p className="py-4 text-muted-foreground">Sin actividad en este período.</p>}
+      <ol>
+        {rows.map((row) => (
+          <li key={row.key} className="flex min-h-[60px] items-center gap-4 border-b py-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold">
+                {row.href ? (
+                  <Link href={row.href} className="hover:underline">
+                    {row.name}
+                  </Link>
+                ) : (
+                  row.name
+                )}
+                {row.detail && <span className="ml-2 font-normal text-muted-foreground">{row.detail}</span>}
+              </div>
+              <div className="truncate text-[13px] text-muted-foreground">{row.pieces}</div>
+            </div>
+            <span className="shrink-0 font-semibold tabular-nums">{usd(row.cost)}</span>
+          </li>
+        ))}
+      </ol>
+      <Link href={more.href} className="mt-3 inline-flex h-11 items-center text-sm font-semibold text-muted-foreground hover:text-foreground">
+        {more.label}
+      </Link>
+    </section>
   );
 }
