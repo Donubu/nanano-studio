@@ -82,6 +82,31 @@ function listNames(models: ModelOption[]): string {
   return models.map((m) => `${m.display_name}${m.is_default ? " (predeterminado)" : ""}`).join(", ");
 }
 
+/** Sigue la cadena de reemplazos hasta el modelo vigente. */
+function currentVersion(model: CatalogModel, catalog: CatalogModel[]): CatalogModel | undefined {
+  let next: CatalogModel | undefined = model;
+  for (let i = 0; next?.is_obsolete && next.replaced_by !== null && i < 10; i++) {
+    const id: number = next.replaced_by;
+    next = catalog.find((m) => m.id === id);
+  }
+  return next;
+}
+
+/**
+ * Modelo con que se hicieron las imágenes de referencia, para que un ajuste no
+ * cambie de estilo ni de costo sin pedirlo. undefined si no se sabe, si son de
+ * modelos distintos o si ya no está disponible.
+ */
+export function modelOfReferences(enabled: ModelOption[], modelIds: (number | null)[], catalog: CatalogModel[]): ModelOption | undefined {
+  const current = new Set(modelIds.filter((id): id is number => id !== null).map((id) => {
+    const known = catalog.find((m) => m.id === id);
+    return known ? currentVersion(known, catalog)?.id : id;
+  }));
+  if (current.size !== 1) return undefined;
+  const [id] = current;
+  return enabled.find((m) => m.id === id);
+}
+
 /**
  * Modelo del proyecto que corresponde a lo pedido. Nunca cambia de modelo en
  * silencio: si el pedido fue reemplazado por otro, lo dice en `note`; si no
@@ -108,12 +133,7 @@ export function resolveModel(enabled: ModelOption[], query: string | number | un
   const known = catalog.filter((m) => normalize(m.display_name) === q || normalize(m.model_id) === q);
   const retired = known.find((m) => m.is_obsolete && m.replaced_by !== null);
   if (retired) {
-    // Sigue la cadena de reemplazos hasta el vigente.
-    let next = catalog.find((m) => m.id === retired.replaced_by);
-    for (let i = 0; next?.is_obsolete && next.replaced_by !== null && i < 10; i++) {
-      const id: number = next.replaced_by;
-      next = catalog.find((m) => m.id === id);
-    }
+    const next = currentVersion(retired, catalog);
     const replacement = next && enabled.find((m) => m.id === next.id);
     if (replacement) {
       return { model: replacement, note: `${retired.display_name} ya no está disponible: lo reemplazó ${replacement.display_name}, que es el que se usa.` };

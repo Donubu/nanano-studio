@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ProjectPicker } from "./project-picker";
 import type { HomeScreen, StudioProject } from "./types";
+import { UploadReference } from "./upload-reference";
 
 interface TopNavProps {
   /** Pantalla activa; null dentro de un proyecto. */
@@ -72,6 +73,7 @@ export function TopNav({ screen, onScreen, onCreate, projects, project, onSelect
         {tab("proyectos", "Proyectos")}
       </nav>
       <div className="ml-auto flex min-w-0 items-center gap-2">
+        {project && <UploadReference key={project.id} projectId={project.id} className={cn(item, idle, "shrink-0 gap-2")} />}
         <ProjectPicker
           projects={projects}
           value={project}

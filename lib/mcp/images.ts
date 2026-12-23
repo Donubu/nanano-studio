@@ -50,6 +50,36 @@ export async function importReference(user: McpUser, ref: string): Promise<strin
   }
 }
 
+/** Modelo que generó una referencia; null si es una foto subida o de internet. */
+export async function modelOfReference(user: McpUser, ref: string): Promise<number | null> {
+  const value = ref.trim();
+  const id = /^#?\d+$/.test(value) ? Number(value.replace("#", "")) : null;
+  // Lo generado se guarda como …/generated/<conversación>_<…>.
+  const conversationId = id ? null : isOwnStorageUrl(value) ? Number(/\/generated\/(\d+)_/.exec(value)?.[1]) || null : null;
+  if (!id && !conversationId) return null;
+  const [rows] = await pool.execute<(RowDataPacket & { conversation_id: number; model_id: number | null })[]>(
+    `SELECT conversation_id, model_id FROM messages
+      WHERE ${id ? "id = ?" : "conversation_id = ? AND image_url = ?"} AND model_id IS NOT NULL AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+    id ? [id] : [conversationId, value],
+  );
+  if (!rows[0]) return null;
+  // Sin acceso a la conversación no se dice con qué se hizo.
+  const visible = await getConversation(user, rows[0].conversation_id).then(() => true, () => false);
+  return visible ? rows[0].model_id : null;
+}
+
+const UPLOADS_HOURS = 24;
+
+/** Fotos que el usuario subió hace poco desde la app ("Subir referencia", canvas…). */
+export async function recentUploads(user: McpUser) {
+  const [rows] = await pool.execute<(RowDataPacket & { image_url: string; original_filename: string | null; project_id: number; minutes: number })[]>(
+    `SELECT image_url, original_filename, project_id, TIMESTAMPDIFF(MINUTE, created_at, NOW()) AS minutes FROM project_uploads
+      WHERE user_id = ? AND created_at > NOW() - INTERVAL ${UPLOADS_HOURS} HOUR ORDER BY id DESC LIMIT 10`,
+    [user.id],
+  );
+  return rows.map((r) => ({ archivo: r.original_filename, url: r.image_url, proyecto_id: r.project_id, subida_hace_minutos: r.minutes }));
+}
+
 async function downloadOwn(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
   if (!isOwnStorageUrl(url)) throw new AppError("Solo se pueden abrir archivos guardados en Puerto Studio.");
   const res = await fetch(url, { cache: "no-store", redirect: "error" });

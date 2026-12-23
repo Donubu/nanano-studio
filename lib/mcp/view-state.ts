@@ -57,6 +57,16 @@ export async function removeView(userId: number, tab: string): Promise<void> {
   await getRedisConnection().hdel(keyOf(userId), tab);
 }
 
+/** Conversaciones abiertas en alguna pestaña del usuario. */
+export function openConversationIds(tabs: Record<string, string>, now: number): Set<number> {
+  const ids = Object.values(tabs).map((raw) => latestView({ t: raw }, now)?.conversation_id);
+  return new Set(ids.filter((id): id is number => Boolean(id)));
+}
+
+export async function openConversations(userId: number): Promise<Set<number>> {
+  return openConversationIds(await getRedisConnection().hgetall(keyOf(userId)), Date.now());
+}
+
 export async function currentView(userId: number): Promise<StoredView | null> {
   return latestView(await getRedisConnection().hgetall(keyOf(userId)), Date.now());
 }

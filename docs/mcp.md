@@ -17,7 +17,7 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 |---|---|
 | `listar_proyectos`, `ver_proyecto` | Proyectos visibles; modelos habilitados y conversaciones recientes |
 | `listar_conversaciones`, `ver_conversacion`, `crear_conversacion` | Todos los tipos: texto, imagen, video, audio, musica, estudio, canvas |
-| `que_estoy_viendo` | Proyecto, conversación, nodos seleccionados y últimos resultados que el usuario tiene abiertos en la app |
+| `que_estoy_viendo` | Proyecto, conversación, nodos seleccionados y últimos resultados que el usuario tiene abiertos en la app, y las fotos que subió en las últimas 24 horas |
 | `editar_conversacion` | Título e instrucciones |
 | `enviar_mensaje` | Texto (chat con historial, o suelto en Estudio) |
 | `generar_imagenes` | Hasta 12 por llamada, cada una con su modelo, proporción, resolución y referencias |
@@ -26,7 +26,11 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 | `ver_trabajo`, `ver_imagen` | Avance de una generación; mirar una imagen |
 | `guia_canvas`, `ver_canvas`, `editar_canvas`, `ejecutar_canvas` | Armar un canvas y generarlo |
 
-Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones.
+Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones. En `generar_imagenes`, sin modelo pedido se usa el de la imagen de referencia (`modelOfReferences`): así un ajuste no cambia de estilo ni de costo.
+
+Claude no puede mandar al MCP una foto adjunta en su chat. Para eso está "Subir referencia" en el menú superior de la app (`components/studio/upload-reference.tsx`, dentro de un proyecto): queda en `project_uploads` y `que_estoy_viendo` la entrega en `ultimas_subidas`.
+
+Si la conversación ya está abierta en la app, las respuestas dicen `ya_abierta` en vez de traer el enlace.
 
 Donde se pide un proyecto o una conversación también se acepta su enlace de la app (`parseAppLink`).
 
@@ -41,7 +45,7 @@ El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) 
 ## Fuera de esta versión
 
 - "Leer guion" de un nodo Guión (se hace en la app).
-- Subir archivos locales: las imágenes entran por URL o por id.
+- Recibir archivos adjuntos del chat de Claude: las imágenes entran por URL, por id o con "Subir referencia".
 
 ## Pendiente de comprobar
 

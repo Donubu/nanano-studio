@@ -88,6 +88,10 @@ import { PresenceBar } from "./collaboration/presence-bar";
 import { ConnectorGhost } from "./collaboration/connector-ghost";
 import { useSelectedNodesPresence } from "@/components/studio/view-presence";
 
+// "Pídele a la IA" está oculta: el canvas se edita desde Claude (MCP). El
+// asistente y su ruta siguen; con true vuelve a aparecer.
+const SHOW_AI_BAR: boolean = false;
+
 const edgeTypes = {
   labeled: LabeledEdge,
 };
@@ -2301,16 +2305,18 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
               isConnected={collab.isConnected}
             />
           </Panel>
-          <Panel position="bottom-center" className="!mb-4">
-            <CanvasAiBar
-              canEdit={canEdit}
-              selectedCount={aiSelectedIds.length}
-              selectedLabels={aiSelectedLabels}
-              onSubmit={runCanvasAssist}
-              canUndo={aiUndo !== null}
-              onUndo={undoCanvasAssist}
-            />
-          </Panel>
+          {SHOW_AI_BAR && (
+            <Panel position="bottom-center" className="!mb-4">
+              <CanvasAiBar
+                canEdit={canEdit}
+                selectedCount={aiSelectedIds.length}
+                selectedLabels={aiSelectedLabels}
+                onSubmit={runCanvasAssist}
+                canUndo={aiUndo !== null}
+                onUndo={undoCanvasAssist}
+              />
+            </Panel>
+          )}
           <CursorOverlay remoteUsers={collab.remoteUsers} />
           <ConnectorGhost remoteUsers={collab.remoteUsers} />
         </ReactFlow>

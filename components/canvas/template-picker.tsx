@@ -121,7 +121,7 @@ export function TemplatePicker({ isOpen, onClose, onUseTemplate, emptyCanvas }: 
               <FilePlus2 className="h-5 w-5 text-muted-foreground shrink-0" />
               <span className="min-w-0">
                 <span className="block text-sm font-medium">Canvas en blanco</span>
-                <span className="block text-xs text-muted-foreground">Empieza sin nodos y agrégalos tú o con &quot;Pídele a la IA&quot;.</span>
+                <span className="block text-xs text-muted-foreground">Empieza sin nodos y agrégalos tú o pídeselos a Claude.</span>
               </span>
             </button>
           )}

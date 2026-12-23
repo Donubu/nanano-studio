@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAppLink, resolveModel, searchByName, type CatalogModel, type ModelOption } from "../resolve";
+import { modelOfReferences, parseAppLink, resolveModel, searchByName, type CatalogModel, type ModelOption } from "../resolve";
 
 const model = (id: number, display_name: string, model_id: string, is_default = false): ModelOption => ({ id, display_name, model_id, is_default, api_backend: "gemini" });
 const nb = model(2, "Nano Banana", "models/gemini-2.5-flash-image");
@@ -65,5 +65,19 @@ describe("parseAppLink", () => {
   it("distingue nombres y sitios ajenos", () => {
     expect(parseAppLink("lipigas gráfica libro", base)).toBeNull();
     expect(parseAppLink("https://otro.cl/a/b/conversation/1", base)).toEqual({ foreign: true });
+  });
+});
+
+describe("modelOfReferences", () => {
+  const old: CatalogModel = { id: 90, model_id: "viejo", display_name: "Viejo", is_obsolete: true, replaced_by: 246 };
+  const catalog: CatalogModel[] = [old, ...[nb3, pro].map((m) => ({ id: m.id, model_id: m.model_id, display_name: m.display_name, is_obsolete: false, replaced_by: null }))];
+  it("mantiene el modelo de la imagen original, o su reemplazo", () => {
+    expect(modelOfReferences([nb3, pro], [246], catalog)?.id).toBe(246);
+    expect(modelOfReferences([nb3, pro], [90, 246, null], catalog)?.id).toBe(246);
+  });
+  it("no decide si no se sabe, si son distintos o si no está disponible", () => {
+    expect(modelOfReferences([nb3, pro], [null], catalog)).toBeUndefined();
+    expect(modelOfReferences([nb3, pro], [246, 247], catalog)).toBeUndefined();
+    expect(modelOfReferences([pro], [246], catalog)).toBeUndefined();
   });
 });
