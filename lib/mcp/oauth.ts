@@ -24,6 +24,8 @@ export interface McpUser {
   isAdmin: boolean;
   canCreateProjects: boolean;
   hasPersonalSpace: boolean;
+  // Puede consultar el uso y los costos de toda la agencia.
+  canViewUsage: boolean;
 }
 
 export function oauthSecret(): string {
@@ -196,9 +198,10 @@ export async function verifyAccessToken(token: string): Promise<McpUser | null> 
     role: string;
     can_create_projects: number;
     has_personal_space: number;
+    can_view_usage: number;
   }
   const [rows] = await pool.execute<Row[]>(
-    `SELECT g.id AS grant_id, u.id, u.email, u.name, u.image, u.role, u.can_create_projects, u.has_personal_space
+    `SELECT g.id AS grant_id, u.id, u.email, u.name, u.image, u.role, u.can_create_projects, u.has_personal_space, u.can_view_usage
        FROM mcp_oauth_grants g JOIN users u ON u.id = g.user_id
       WHERE g.access_hash = ? AND g.revoked_at IS NULL AND g.access_expires_at > NOW()
         AND u.blocked_at IS NULL AND u.deleted_at IS NULL`,
@@ -219,6 +222,7 @@ export async function verifyAccessToken(token: string): Promise<McpUser | null> 
     isAdmin: row.role === "admin",
     canCreateProjects: row.can_create_projects === 1,
     hasPersonalSpace: row.has_personal_space === 1,
+    canViewUsage: row.role === "admin" || row.can_view_usage === 1,
   };
 }
 
