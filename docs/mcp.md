@@ -47,6 +47,10 @@ Donde se pide un proyecto o una conversación también se acepta su enlace de la
 
 El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) qué proyecto, conversación y nodos tiene abiertos cada pestaña: al cambiar, al volver a la ventana y cada minuto. Se guardan solo ids en Redis (`lib/mcp/view-state.ts`), vencen a los 5 minutos sin señal y se borran al cerrar la pestaña. Manda la pestaña que se usó último. Cada usuario solo lee lo suyo y el acceso se verifica al leer.
 
+### Dirección visual
+
+`generar_imagenes` y `generar_videos` aceptan `direccion_visual`: ids de `lib/look.ts` (cámara, luz, estilo, efectos) que se suman al prompt igual que en la app.
+
 ### Lo que se está generando
 
 La pantalla abierta se entera por su sondeo de siempre (5 s) de los mensajes con `status = 'generating'`; Nano Banana no los crea, así que el MCP pone un marcador y lo borra al terminar (`generateImage`). Estudio muestra también los propios que no empezaron en esa pestaña (`remoteInProgress`), y audio y música usan `isRemoteGenerating`. El canvas avisa por socket.

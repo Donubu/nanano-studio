@@ -192,11 +192,19 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.
 
 ## Interfaz — menú superior, Inicio y Proyecto
-- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto; faltan Crear, Canvas y Administración). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
+- Rediseño por etapas (hechas: menú superior, Inicio, Proyecto y la ayuda para crear; faltan Canvas y Administración). Componentes en `components/studio/`; `chat-interface.tsx` conserva el estado y las funciones de envío.
 - Tokens en `app/globals.css`: fondo casi negro, amarillo `--brand` como único acento. En oscuro `--primary` es el amarillo; en claro es casi negro (el amarillo no se lee sobre blanco), así que la acción principal usa `bg-brand`. Fuente Archivo; títulos con la utilidad `font-display`.
 - Pantallas sin proyecto (`HomeScreen`: inicio, canvas, proyectos) viven en "/" y se guardan en `history.state.homeScreen` para que funcione Atrás.
 - "Generar" en Inicio (`Composer` → `CreateRequest` → efecto `launch` de `chat-interface.tsx`): abre el proyecto, crea la pestaña, deja las opciones en el estado y recién ahí envía con `sendMessage`/`sendVideoMessage`/etc. Una opción nueva del compositor necesita su paso en ese efecto.
 - Portadas: `lib/conversation-covers.ts` (última imagen o video) vía `GET /api/projects/[id]/covers` y `GET /api/conversations/recent` (trabajos propios).
+
+## Dirección visual y "Mejorar prompt"
+- `lib/look.ts` (puro, con tests) es el catálogo de opciones (movimiento solo en video, plano, ángulo, lente, luz, estilo, efectos). Lo elegido se agrega al final del prompt ("Dirección visual: …; ….") al enviar, así sirve con cualquier modelo; al reutilizar un prompt, `splitPrompt` lo vuelve a dejar como opciones. Cambiar el `text` de una opción impide reconocerla en prompts antiguos.
+- `components/studio/prompt-guide.tsx`: tarjetas, combinaciones y "Mejorar prompt"; lo usan `Composer` (Inicio) y `MessageInput` (prop `guide`: Estudio y conversaciones de imagen y video). Todavía no está en los nodos del canvas.
+- Miniaturas en `public/looks/<id>.webp`, generadas con `scripts/look-thumbs.ts` (una opción nueva necesita la suya); los movimientos animan `base.webp` con CSS (`look-<id>` en `prompt-guide.tsx`).
+- Combinaciones: `look_recipes` (migración 149), compartidas entre los proyectos del mismo cliente; `/api/projects/[id]/looks`. Borra quien la creó o un administrador.
+- `POST /api/prompts/enhance` (`PROMPT_ENHANCE_MODEL`, default `gemini-3.8-flash`): devuelve el texto, no guarda nada; exige que las menciones @ y lo entre comillas queden iguales. Costo y límite por hora en `prompt_ai_invocations` (`PROMPT_ENHANCE_HOURLY_CALLS_PER_USER`, default 60, 0 desactiva).
+- MCP: parámetro `direccion_visual` en `generar_imagenes` y `generar_videos`.
 
 ## Canvas — asistente IA ("Pídele a la IA")
 - OCULTA desde 2026-12-22 (`SHOW_AI_BAR` en `canvas-workspace.tsx`): el canvas se edita desde Claude por MCP, que usa el mismo plan validado.

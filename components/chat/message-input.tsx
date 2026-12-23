@@ -4,6 +4,8 @@ import { useState, useRef, useCallback, useEffect, useMemo, useImperativeHandle,
 import { Button } from "@/components/ui/button";
 import { Send, Paperclip, X, Loader2, FileText, Music, Image as ImageIcon, Film } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { composePrompt, splitPrompt, type LookKind } from "@/lib/look";
+import { LookChips, PromptGuide } from "@/components/studio/prompt-guide";
 
 export interface AttachedFile {
   dataUrl: string;
@@ -36,7 +38,9 @@ interface MessageInputProps {
   onAssetsChange?: (assets: { assetId: string; type: string; label: string }[]) => void; // Notify parent of full asset list
   className?: string;
   minimal?: boolean; // Strip borders/bg from textarea for embedding inside a custom wrapper
+  header?: React.ReactNode; // Dentro de la caja, sobre el texto (ej. qué generar)
   extraActions?: React.ReactNode; // Rendered next to the send button
+  guide?: { kind: LookKind; projectId: number | null; hasReferences?: boolean }; // Dirección visual y "Mejorar prompt" (imagen y video)
   onExternalFileAdded?: (file: AttachedFile) => void; // Called when user adds a file from file picker/paste (NOT from addFiles imperative)
 }
 
@@ -103,16 +107,22 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
   onAssetsChange,
   className: classNameProp,
   minimal = false,
+  header,
   extraActions,
+  guide,
   onExternalFileAdded,
 }, ref) {
   const [message, setMessage] = useState("");
+  const [look, setLook] = useState<string[]>([]);
   const [noContext, setNoContext] = useState(false);
 
   // Set initial value when provided (e.g., when reusing a seed)
   useEffect(() => {
     if (initialValue) {
-      setMessage(initialValue);
+      // Al reutilizar un prompt, su dirección visual vuelve a quedar elegida.
+      const parts = guide ? splitPrompt(initialValue) : { prompt: initialValue, look: [] };
+      setMessage(parts.prompt);
+      setLook(parts.look);
       onInitialValueUsed?.();
     }
   }, [initialValue, onInitialValueUsed]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -460,13 +470,14 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
     }
 
     const allFiles = [...preselectedAsFiles, ...attachedFiles];
-    onSend(message.trim(), allFiles.length > 0 ? allFiles : undefined, noContext);
+    const text = guide ? composePrompt(message.trim(), look, guide.kind) : message.trim();
+    onSend(text, allFiles.length > 0 ? allFiles : undefined, noContext);
 
     setMessage("");
     setAttachedFiles([]);
     setNoContext(false); // Reset after sending
     nextAssetId.current = 1; // Reset asset counter
-  }, [message, attachedFiles, preselectedImages, disabled, exceedsTotalSize, onSend, noContext]);
+  }, [message, attachedFiles, preselectedImages, disabled, exceedsTotalSize, onSend, noContext, guide, look]);
 
   // Handle textarea changes for @ mention detection
   const handleMessageChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -628,6 +639,8 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
       onDrop={supportsFiles ? handleDrop : undefined}
     >
       <div className="max-w-4xl mx-auto space-y-3">
+        {header}
+
         {/* Preview de archivos adjuntos e imágenes preseleccionadas */}
         {(attachedFiles.length > 0 || preselectedImages.length > 0) && (
           <div className="flex flex-wrap gap-2">
@@ -860,7 +873,21 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
 
         </div>
 
-        <div className="flex gap-2 justify-end">
+        <div className="flex flex-wrap gap-2 justify-end">
+          {guide && (
+            <div className="mr-auto">
+              <PromptGuide
+                kind={guide.kind}
+                projectId={guide.projectId}
+                prompt={message}
+                onPromptChange={setMessage}
+                look={look}
+                onLookChange={setLook}
+                hasReferences={guide.hasReferences || attachedFiles.length > 0 || preselectedImages.length > 0}
+                disabled={disabled}
+              />
+            </div>
+          )}
           {extraActions}
 
           {/* Botón enviar */}
@@ -876,6 +903,8 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
             )}
           </Button>
         </div>
+
+        {guide && <LookChips kind={guide.kind} look={look} onLookChange={setLook} />}
 
         {/* Indicador de drag & drop */}
         {isDragging && (

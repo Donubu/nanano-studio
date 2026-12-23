@@ -4609,6 +4609,9 @@ export function ChatInterface() {
                                     initialValue={seedPrompt || reusePrompt || undefined}
                                     onInitialValueUsed={() => { setSeedPrompt(null); setReusePrompt(null); }}
                                     showNoContextOption={true}
+                                    guide={isImageConversation || isVideoConversation
+                                        ? { kind: isVideoConversation && generationMode === "video" ? "video" : "image", projectId: selectedProjectId }
+                                        : undefined}
                                 />
                             </div>
                         )

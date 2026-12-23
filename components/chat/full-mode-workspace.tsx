@@ -2407,7 +2407,7 @@ export function FullModeWorkspace({
           )}
 
           <div className="pointer-events-auto">
-            <div className="max-w-2xl mx-auto px-4 py-3 relative">
+            <div className="max-w-4xl mx-auto px-4 py-3 relative">
           {/* Drop zones overlay (absolute, on top of prompt) — always rendered, visibility toggled via CSS to avoid DOM changes during drag */}
           <div className={cn(
             "absolute inset-0 z-10 px-4 py-3 flex items-stretch transition-opacity",
@@ -2544,7 +2544,7 @@ export function FullModeWorkspace({
             )}
 
             {/* Prompt input */}
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <MessageInput
                 ref={messageInputRef}
                 onSend={(content, files) => handleSend(content, files)}
@@ -2565,6 +2565,29 @@ export function FullModeWorkspace({
                 maxFilesOverride={isKlingAssetMode ? klingMaxAssets : (format === "image" && supportsMultiImage) ? 14 : undefined}
                 onAssetsChange={isKlingAssetMode ? setKlingAssetList : undefined}
                 onExternalFileAdded={handleExternalFileAdded}
+                header={
+                  <div role="group" aria-label="Qué generar" className="flex gap-1">
+                    {([["image", "Imagen"], ["video", "Video"], ["text", "Texto"]] as const).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={format === id}
+                        onClick={() => setFormat(id)}
+                        className={cn(
+                          "h-10 cursor-pointer rounded-xl px-4 text-sm font-semibold transition-colors",
+                          format === id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                }
+                guide={format === "text" ? undefined : {
+                  kind: format,
+                  projectId,
+                  hasReferences: format === "video" && (!!videoFirstFrame || videoReferenceImages.length > 0),
+                }}
                 minimal
                 extraActions={
                   <>
@@ -2611,17 +2634,6 @@ export function FullModeWorkspace({
                         <div className="absolute bottom-full right-0 mb-1 z-50  w-[260px] bg-card border border-border/50 rounded-lg shadow-xl p-3 space-y-3">
                         {/* Row 1: Format + Model */}
                         <div className="flex items-center gap-3 flex-wrap">
-                          <div className="w-full flex gap-1 p-0.5 bg-muted rounded-md">
-                            <button onClick={() => setFormat("image")} className={cn("flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors w-1/3", format === "image" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                              <ImageIcon className="h-3 w-3" /> Imagen
-                            </button>
-                            <button onClick={() => setFormat("video")} className={cn("flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors w-1/3", format === "video" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                              <Video className="h-3 w-3" /> Video
-                            </button>
-                            <button onClick={() => setFormat("text")} className={cn("flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors w-1/3", format === "text" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                              <MessageSquare className="h-3 w-3" /> Texto
-                            </button>
-                          </div>
                           {(format === "text" ? textModels : format === "image" ? imageModels : videoModels).length > 1 && (
                             <select
                               value={(format === "text" ? activeTextModel?.id : format === "image" ? activeImageModel?.id : activeVideoModel?.id) || ""}

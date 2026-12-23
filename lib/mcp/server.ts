@@ -1,6 +1,7 @@
 // Servidor MCP de Puerto Studio: las herramientas que ve Claude. Una instancia
 // por petición (sin sesión); todo corre como el usuario dueño del token.
 
+import { LOOK_IDS, composePrompt } from "@/lib/look";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { RowDataPacket } from "mysql2";
@@ -57,6 +58,7 @@ const projectArg = z.union([z.string(), z.number()]).describe("Id del proyecto, 
 const conversationArg = z.union([z.number(), z.string()]).describe("Id de la conversación o su enlace");
 const modelArg = z.string().optional().describe("Nombre del modelo (ver_proyecto los lista). Sin esto se usa el de la imagen de referencia, el de la conversación o el predeterminado");
 const refsArg = z.array(z.string()).max(10).optional().describe("Imágenes de referencia: URL https o id de un resultado de Puerto Studio");
+const lookArg = z.array(z.enum(LOOK_IDS as [string, ...string[]])).max(9).optional().describe("Opciones de dirección visual de la app (cámara, luz, estilo, efectos) que se suman al prompt. Úsalas si el usuario nombra una; si no, describe la imagen en el prompt");
 const basedOnArg = (what: string) => z.number().int().positive().optional().describe(`Id de ${what} para rehacer o ajustar: conserva todos sus ajustes; indica solo lo que cambia`);
 const waitArg = (def: number) => z.number().int().min(0).max(180).default(def).describe("Segundos a esperar el resultado antes de responder con el trabajo en curso");
 
@@ -344,6 +346,7 @@ export function createMcpServer(user: McpUser): McpServer {
       conversacion_id: conversationArg,
       imagenes: z.array(z.object({
         prompt: z.string().min(1).max(20000).describe("Descripción visual concreta, en el idioma del usuario"),
+        direccion_visual: lookArg,
         modelo: modelArg,
         proporcion: z.enum(IMAGE_ASPECTS).optional().describe("Sin esto, la de la imagen de referencia; sin referencia, 16:9"),
         resolucion: z.enum(IMAGE_SIZES).optional().describe("Sin esto, la de la imagen de referencia; sin referencia, 1K"),
@@ -365,6 +368,7 @@ export function createMcpServer(user: McpUser): McpServer {
       const same = i.modelo?.trim() || !base || !models.image.enabled ? undefined : modelOfReferences(models.image.models, [base.model_id], catalog);
       return {
         ...i,
+        prompt: composePrompt(i.prompt, i.direccion_visual ?? [], "image"),
         model: same ?? pickForConversation(conversation, models, "image", i.modelo, catalog, notes),
         proporcion: i.proporcion ?? base?.aspect ?? "16:9",
         resolucion: i.resolucion ?? base?.resolution ?? "1K",
@@ -392,6 +396,7 @@ export function createMcpServer(user: McpUser): McpServer {
       conversacion_id: conversationArg,
       videos: z.array(z.object({
         prompt: z.string().min(1).max(20000).describe("Qué pasa y cómo se mueve la cámara"),
+        direccion_visual: lookArg,
         basado_en: basedOnArg("un video"),
         modelo: modelArg,
         duracion: z.number().int().min(1).max(60).optional().describe("Segundos; cada modelo admite algunas"),
@@ -430,7 +435,7 @@ export function createMcpServer(user: McpUser): McpServer {
         asked.aspectRatio = videoAspectFor(chosen[i], base?.aspect);
       }
       const request = previous[i] ? inheritVideo(asked, previous[i], notes) : asked;
-      return { prompt: v.prompt, model: chosen[i], request, settings: planVideoSettings(chosen[i], request, notes) };
+      return { prompt: composePrompt(v.prompt, v.direccion_visual ?? [], "video"), model: chosen[i], request, settings: planVideoSettings(chosen[i], request, notes) };
     }));
     const id = await startJob({
       user, conversationId: conversation.id, kind: "video", concurrency: 2,

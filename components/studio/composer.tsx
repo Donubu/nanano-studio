@@ -16,7 +16,9 @@ import type { ProjectModel } from "@/components/chat/quality-selector";
 import { isNanoBananaModelId } from "@/lib/image-model-family";
 import { cn } from "@/lib/utils";
 import { AUDIO_VOICES } from "@/types/audio";
+import { composePrompt } from "@/lib/look";
 import { ProjectPicker } from "./project-picker";
+import { LookChips, PromptGuide } from "./prompt-guide";
 import type { CreateRequest, StudioProject } from "./types";
 
 type Kind = "image" | "video" | "audio" | "music" | "text";
@@ -94,6 +96,7 @@ export function Composer({ projects, project, onProjectChange, onCreate, busy, i
   const [kind, setKind] = useState<Kind>("image");
   const [prompt, setPrompt] = useState("");
   const [files, setFiles] = useState<AttachedFile[]>([]);
+  const [look, setLook] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{ projectId: number; config: Config | null } | null>(null);
   const [modelIds, setModelIds] = useState<Partial<Record<Kind, number>>>({});
@@ -164,7 +167,7 @@ export function Composer({ projects, project, onProjectChange, onCreate, busy, i
 
   const submit = () => {
     if (!canSend || !project || !model) return;
-    const base = { project, modelId: model.id, prompt: prompt.trim(), files: sent };
+    const base = { project, modelId: model.id, prompt: kind === "image" || kind === "video" ? composePrompt(prompt.trim(), look, kind) : prompt.trim(), files: sent };
     if (kind === "image") onCreate({ ...base, type: "image", aspectRatio: image.aspectRatio, size: imageSize, count: image.count });
     else if (kind === "video") onCreate({ ...base, type: "video", ...clip });
     else if (kind === "audio") onCreate({ ...base, type: model.api_backend === "chirp" ? "audio_hd" : "audio", voiceId: voice });
@@ -240,6 +243,22 @@ export function Composer({ projects, project, onProjectChange, onCreate, busy, i
             </li>
           ))}
         </ul>
+      )}
+
+      {(kind === "image" || kind === "video") && (
+        <div className="pb-2 pt-2">
+          <PromptGuide
+            kind={kind}
+            projectId={projectId}
+            prompt={prompt}
+            onPromptChange={setPrompt}
+            look={look}
+            onLookChange={setLook}
+            hasReferences={sent.length > 0}
+            disabled={busy}
+          />
+          <LookChips kind={kind} look={look} onLookChange={setLook} className="pt-2" />
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
