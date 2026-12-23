@@ -56,6 +56,7 @@ function conditions(source: Source, params: URLSearchParams): { sql: string; par
     add("t.status = 'completed'");
   }
   const equals: [string, string][] = [
+    ["conversation_id", "m.conversation_id"],
     ["project_id", "c.project_id"],
     ["client_id", "p.client_id"],
     ["user_id", "COALESCE(m.user_id, c.user_id)"],
@@ -184,7 +185,7 @@ async function topazDetails(source: "topaz_image" | "topaz_video", ids: number[]
 
 // GET - Todo lo generado en la plataforma (solo administradores).
 // Filtros: type (image, video, audio, music, text, failed, topaz), origin (chat, full, canvas),
-// project_id, client_id, user_id, model_id, search, include_deleted y el período de `requestRange`.
+// conversation_id, project_id, client_id, user_id, model_id, search, include_deleted y el período de `requestRange`.
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();

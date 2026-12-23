@@ -1,20 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, LayoutGrid, List } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { LayoutGrid, List, X } from "lucide-react";
 import { count } from "@/components/dashboard/activity";
+import { Choice, ClientProjectChoices, Pages, options, type Option, type ProjectOption } from "@/components/dashboard/filters";
 import { GenerationTile, GenerationViewer, KIND_LABEL, credits, money, type Generation } from "@/components/dashboard/generation";
 import { PeriodPicker, periodQuery, type PeriodValue } from "@/components/dashboard/period";
 import { load } from "@/components/dashboard/send";
-import { EmptyRow, FilterTabs, PageHeader, PageLoading, QuietButton, SearchField, StatusTag, fieldClass } from "@/components/dashboard/ui";
+import { EmptyRow, FilterTabs, PageHeader, PageLoading, QuietButton, SearchField, StatusTag } from "@/components/dashboard/ui";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatDateTimeLocal } from "@/lib/utils";
-
-interface Option {
-  id: number;
-  name: string;
-}
 
 interface Result {
   data: Generation[];
@@ -22,7 +19,7 @@ interface Result {
   limit: number;
   offset: number;
   totals: { cost: number; images: number; videos: number; audios: number; songs: number; topaz: number; topazCredits: number };
-  filters: { projects: (Option & { client_id: number | null; client: string | null })[]; clients: Option[]; users: Option[]; models: Option[] };
+  filters: { projects: ProjectOption[]; clients: Option[]; users: Option[]; models: Option[] };
 }
 
 const TYPES = [
@@ -40,16 +37,22 @@ const PAGE = 48;
 const EMPTY = { type: "", client: "", project: "", user: "", model: "", origin: "", deleted: false };
 type Filters = typeof EMPTY;
 
-function Choice({ label, all = "todos", value, onChange, children }: { label: string; all?: string; value: string; onChange: (value: string) => void; children: React.ReactNode }) {
+export default function GenerationsPage() {
   return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={cn(fieldClass, "w-full min-w-0 sm:w-[168px]", !value && "text-muted-foreground")}>
-      <option value="">{label}: {all}</option>
-      {children}
-    </select>
+    <Suspense fallback={<PageLoading />}>
+      <Generations />
+    </Suspense>
   );
 }
 
-export default function GenerationsPage() {
+function Generations() {
+  const router = useRouter();
+  // Desde Conversaciones ("Ver piezas") se llega con una sola conversación.
+  const conversation = useSearchParams().get("conversation_id") ?? "";
+  const leaveConversation = () => {
+    router.replace("/dashboard/generations");
+    setPage(0);
+  };
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [period, setPeriod] = useState<PeriodValue>({ id: "all", from: "", to: "" });
   const [typed, setTyped] = useState("");
@@ -76,11 +79,11 @@ export default function GenerationsPage() {
     const when = periodQuery(period);
     if (!when) return null;
     const params = new URLSearchParams({ ...when, limit: String(PAGE), offset: String(page * PAGE) });
-    const values = { type: filters.type, client_id: filters.client, project_id: filters.project, user_id: filters.user, model_id: filters.model, origin: filters.origin, search };
+    const values = { type: filters.type, client_id: filters.client, project_id: filters.project, user_id: filters.user, model_id: filters.model, origin: filters.origin, conversation_id: conversation, search };
     for (const [key, value] of Object.entries(values)) if (value) params.set(key, value);
     if (filters.deleted) params.set("include_deleted", "true");
     return params.toString();
-  }, [filters, period, search, page]);
+  }, [filters, period, search, page, conversation]);
 
   useEffect(() => {
     if (!query) return;
@@ -98,7 +101,7 @@ export default function GenerationsPage() {
   const data = result?.data;
   const items = data?.data ?? [];
   const updating = !!query && result?.query !== query;
-  const filtered = typed !== "" || period.id !== "all" || JSON.stringify(filters) !== JSON.stringify(EMPTY);
+  const filtered = conversation !== "" || typed !== "" || period.id !== "all" || JSON.stringify(filters) !== JSON.stringify(EMPTY);
   const step = useCallback((by: number) => setOpen((i) => (i === null ? null : (i + by + items.length) % items.length)), [items.length]);
 
   const clear = () => {
@@ -106,6 +109,7 @@ export default function GenerationsPage() {
     setPeriod({ id: "all", from: "", to: "" });
     setTyped("");
     setPage(0);
+    if (conversation) leaveConversation();
   };
 
   const summary = data && [
@@ -133,33 +137,23 @@ export default function GenerationsPage() {
       </PageHeader>
 
       <div className="space-y-3">
+        {conversation && (
+          <QuietButton onClick={leaveConversation} aria-label="Dejar de ver solo esta conversación" className="max-w-full">
+            <span className="truncate">Solo de {items[0]?.conversation.title ? `“${items[0].conversation.title}”` : "una conversación"}</span> <X aria-hidden />
+          </QuietButton>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <FilterTabs label="Tipo" value={filters.type} onChange={(type) => update({ type })} options={TYPES} />
           <SearchField value={typed} onChange={setTyped} label="Buscar por texto o persona" />
         </div>
         <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setPage(0); }} />
         <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
-          <Choice
-            label="Cliente"
-            value={filters.client}
-            onChange={(client) => {
-              // Un proyecto de otro cliente dejaría la lista vacía.
-              const project = data?.filters.projects.find((p) => String(p.id) === filters.project);
-              update({ client, project: client && String(project?.client_id) !== client ? "" : filters.project });
-            }}
-          >
-            {data?.filters.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Choice>
-          <Choice label="Proyecto" value={filters.project} onChange={(project) => update({ project })}>
-            {data?.filters.projects
-              .filter((p) => !filters.client || String(p.client_id) === filters.client)
-              .map((p) => <option key={p.id} value={p.id}>{filters.client ? p.name : `${p.client ?? "Sin cliente"}: ${p.name}`}</option>)}
-          </Choice>
+          <ClientProjectChoices client={filters.client} project={filters.project} clients={data?.filters.clients} projects={data?.filters.projects} onChange={update} />
           <Choice label="Persona" all="todas" value={filters.user} onChange={(user) => update({ user })}>
-            {data?.filters.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {options(data?.filters.users)}
           </Choice>
           <Choice label="Modelo" value={filters.model} onChange={(model) => update({ model })}>
-            {data?.filters.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {options(data?.filters.models)}
           </Choice>
           <Choice label="Origen" value={filters.origin} onChange={(origin) => update({ origin })}>
             <option value="chat">Conversación</option>
@@ -236,17 +230,7 @@ export default function GenerationsPage() {
             </Table>
           )}
 
-          {data.total > PAGE && (
-            <nav aria-label="Páginas" className="flex items-center justify-between gap-3 pt-2 text-sm text-muted-foreground">
-              <span className="tabular-nums">
-                {count(data.offset + 1)} a {count(data.offset + items.length)} de {count(data.total)}
-              </span>
-              <div className="flex gap-2">
-                <QuietButton aria-label="Página anterior" disabled={page === 0 || updating} onClick={() => setPage(page - 1)}><ChevronLeft aria-hidden /></QuietButton>
-                <QuietButton aria-label="Página siguiente" disabled={(page + 1) * PAGE >= data.total || updating} onClick={() => setPage(page + 1)}><ChevronRight aria-hidden /></QuietButton>
-              </div>
-            </nav>
-          )}
+          <Pages page={page} size={PAGE} shown={items.length} total={data.total} busy={updating} onPage={setPage} />
         </div>
       )}
 

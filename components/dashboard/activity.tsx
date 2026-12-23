@@ -30,7 +30,7 @@ export function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="font-display mt-1 text-[28px] leading-tight tabular-nums 2xl:text-4xl">{value}</dd>
+      <dd className="font-display mt-1 text-xl leading-tight tabular-nums sm:text-[28px] 2xl:text-4xl">{value}</dd>
     </div>
   );
 }
