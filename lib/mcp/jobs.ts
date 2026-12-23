@@ -9,7 +9,7 @@ import pool from "@/lib/db";
 import { AppError } from "./app-client";
 import type { McpUser } from "./oauth";
 
-export type JobKind = "text" | "image" | "video" | "audio" | "music" | "canvas";
+export type JobKind = "text" | "image" | "video" | "audio" | "music" | "canvas" | "topaz";
 
 export interface JobItem {
   label: string;

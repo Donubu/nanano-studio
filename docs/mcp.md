@@ -25,6 +25,11 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 | `generar_audio`, `generar_musica` | Voz (Gemini o Chirp) y música |
 | `ver_trabajo`, `ver_imagen` | Avance de una generación; mirar una imagen |
 | `guia_canvas`, `ver_canvas`, `editar_canvas`, `ejecutar_canvas` | Armar un canvas y generarlo |
+| `buscar_generaciones` | Lo ya generado (o subido) en todos los proyectos visibles, por palabras del prompt, autor, modelo, fecha, favoritos, etiqueta o colección |
+| `organizar_resultados` | Favoritos, etiquetas del proyecto y colecciones de Estudio |
+| `mejorar_resolucion` | Topaz: más resolución (imagen y video) o cámara lenta (video) |
+| `compartir_conversacion` | Crear, ver o quitar el link público |
+| `descargar_canvas` | Links a los ZIP de imágenes y videos de un canvas |
 | `resumen_de_uso`, `desglose_de_uso` | Solo con permiso: piezas, tiempos y costos de toda la agencia |
 
 Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones. 
@@ -52,12 +57,20 @@ El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) 
 
 `generar_imagenes` y `generar_videos` aceptan `direccion_visual`: ids de `lib/look.ts` (cámara, luz, estilo, efectos) que se suman al prompt igual que en la app.
 
+### Buscar, ordenar y entregar
+
+- **Buscar** (`lib/mcp/library.ts`): el prompt vive en el mensaje del usuario. Se buscan los prompts que calzan (los 1.500 más nuevos) y se cruzan con sus resultados en JS (`resultsOfPrompts`): el prompt es `prompt_message_id` o, si falta, el último mensaje del usuario antes del resultado. Hacer ese cruce con una subconsulta por fila tarda minutos en producción. Todas las consultas llevan `MAX_EXECUTION_TIME(12000)`.
+- **Organizar**: las rutas de favoritos, etiquetas y colecciones no revisan el acceso al proyecto; `loadResults` lo verifica antes y, si falta uno, no cambia nada.
+- **Topaz** (`lib/mcp/topaz.ts`): sin `confirmar` solo estima (créditos de la app × `TOPAZ_CREDIT_USD`). Con los mismos ajustes entrega lo ya hecho sin gastar. Solo modelos estándar de imagen; Wonder, Redefine y Recovery quedan en la app. En video lee medidas y cuadros por segundo con `ffprobe` (viene con ffmpeg en la imagen Docker). Si el contenedor se reinicia a mitad, el trabajo se corta aunque Topaz siga: se ve en Topaz Studio del resultado.
+- **Compartir**: el link es público y muestra toda la conversación, también lo que se agregue después; la herramienta pide que el usuario lo haya pedido de forma explícita.
+- **ZIP**: las rutas de siempre, así que el link pide sesión iniciada. Solo hay ZIP de canvas.
+
 ### Uso de la agencia (con permiso)
 
 `resumen_de_uso` entrega totales y los top de clientes, proyectos, usuarios y modelos; `desglose_de_uso` agrupa por una o dos dimensiones (cliente, proyecto, usuario, modelo, tipo, dia, semana, mes). Los mismos filtros en ambas. Lógica en `lib/mcp/usage.ts`.
 
 - **Permiso:** administradores, o usuarios con `users.can_view_usage` (migración 150, casilla "Ver uso y costos de todos desde Claude" en Administración → Usuarios). Sin él las herramientas no se registran. Se revisa en cada petición.
-- **Qué cuenta:** resultados con archivo (también los borrados después, porque se generaron y costaron). Los textos y los intentos fallidos van aparte. La autoría es de quien generó, no de quien creó la conversación.
+- **Qué cuenta:** lo generado, no los archivos que sube el equipo (`Archivo subido: …`, que también son mensajes del modelo); resultados con archivo (también los borrados después, porque se generaron y costaron). Los textos y los intentos fallidos van aparte. La autoría es de quien generó, no de quien creó la conversación.
 - **Costo:** `estimated_cost` × `COST_CORRECTION_MULTIPLIER`, en dólares. No incluye Topaz, "Mejorar prompt", la IA de Producción ni el costo base mensual del dashboard.
 - **Modelo:** el del mensaje; si no se guardó (frecuente entre marzo y julio de 2026), el de la conversación, con aviso. El dashboard usa siempre el de la conversación, así que su desglose por modelo no coincide.
 

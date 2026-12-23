@@ -113,7 +113,8 @@ export async function GET(
         const originalFileName = edit.original_url.split("/").pop() || "video.mp4";
         const lastDotIndex = originalFileName.lastIndexOf(".");
         const baseName = lastDotIndex === -1 ? originalFileName : originalFileName.slice(0, lastDotIndex);
-        const resultFileName = `${baseName}--topaz-${edit.model}.mp4`;
+        // Con el id: otra mejora del mismo video y modelo (4x después de 2x) no pisa esta.
+        const resultFileName = `${baseName}--topaz-${edit.model}-${edit.id}.mp4`;
 
         // Get the S3 path from original URL
         const originalUrlObj = new URL(edit.original_url);

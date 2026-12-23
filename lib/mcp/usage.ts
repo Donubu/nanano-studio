@@ -352,6 +352,8 @@ export async function queryUsage(range: DateRange, scope: UsageScope, dateBy?: D
     "m.role = 'model'",
     "m.content_type IN ('text', 'image', 'video', 'audio', 'music', 'mixed', 'error')",
     "m.status IN ('completed', 'error')",
+    // Los archivos que sube el equipo también son mensajes del modelo, pero nadie los generó.
+    "m.content NOT LIKE 'Archivo subido:%'",
   ];
   if (range.from) {
     where.push("m.created_at >= ?");

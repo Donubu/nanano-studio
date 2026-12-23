@@ -102,7 +102,7 @@ export async function recentUploads(user: McpUser) {
   return rows.map((r) => ({ archivo: r.original_filename, url: r.image_url, proyecto_id: r.project_id, subida_hace_minutos: r.minutes }));
 }
 
-async function downloadOwn(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
+export async function downloadOwn(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
   if (!isOwnStorageUrl(url)) throw new AppError("Solo se pueden abrir archivos guardados en Puerto Studio.");
   const res = await fetch(url, { cache: "no-store", redirect: "error" });
   if (!res.ok) throw new AppError(`No se pudo descargar el archivo (HTTP ${res.status}).`);

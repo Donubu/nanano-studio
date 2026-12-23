@@ -78,19 +78,27 @@ export async function findProject(user: McpUser, query: string | number): Promis
   throw new AppError(`No encontré el proyecto "${raw}". Busca con listar_proyectos.`);
 }
 
+/** Condición SQL de acceso a una conversación `c` con su proyecto `p`. */
+export function accessSql(user: McpUser): { sql: string; params: number[] } {
+  return user.isAdmin
+    ? { sql: "1=1", params: [] }
+    : { sql: "(c.user_id = ? OR p.hidden = 0 OR (p.is_personal = 1 AND p.owner_user_id = ?))", params: [user.id, user.id] };
+}
+
 /** Conversación por id o por su enlace. */
 export async function getConversation(user: McpUser, ref: number | string): Promise<ConversationRef> {
   const raw = String(ref).trim();
   const id = /^\d+$/.test(raw) ? Number(raw) : parseAppLink(raw, publicBaseUrl())?.conversationId;
   if (!id) throw new AppError(`"${raw}" no es una conversación de Puerto Studio: usa su id o su enlace (…/conversation/123).`);
+  const access = accessSql(user);
   const [rows] = await pool.execute<ConversationRef[]>(
     `SELECT c.id, c.user_id, c.title, c.generation_type, c.model_id AS selected_model_id, c.updated_at, c.project_id, p.title AS project_title, cl.name AS client_name
        FROM conversations c
        LEFT JOIN projects p ON p.id = c.project_id
        LEFT JOIN clients cl ON cl.id = p.client_id
       WHERE c.id = ? AND c.deleted_at IS NULL
-        AND ${user.isAdmin ? "1=1" : "(c.user_id = ? OR p.hidden = 0 OR (p.is_personal = 1 AND p.owner_user_id = ?))"}`,
-    user.isAdmin ? [id] : [id, user.id, user.id],
+        AND ${access.sql}`,
+    [id, ...access.params],
   );
   if (!rows[0]) throw new AppError(`No existe la conversación ${id} o no tienes acceso.`);
   return rows[0];

@@ -33,10 +33,12 @@ export async function POST(
       }, { status: 400 });
     }
 
-    // Validar que la URL sea de Topaz S3 (prevenir SSRF)
+    // Validar que la URL sea del almacenamiento de Topaz (prevenir SSRF): S3 o,
+    // desde 2026, Cloudflare R2.
     try {
       const url = new URL(uploadUrl);
-      if (url.protocol !== "https:" || !url.hostname.endsWith(".amazonaws.com")) {
+      const isTopazStorage = url.hostname.endsWith(".amazonaws.com") || url.hostname.endsWith(".r2.cloudflarestorage.com");
+      if (url.protocol !== "https:" || !isTopazStorage) {
         return NextResponse.json({ error: "URL de upload no válida" }, { status: 400 });
       }
     } catch {

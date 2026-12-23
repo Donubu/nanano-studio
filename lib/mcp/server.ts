@@ -10,6 +10,7 @@ import pool from "@/lib/db";
 import { CREATABLE_TYPES, INPUT_KINDS, MAX_OPS } from "@/lib/canvas-ai/assist-plan";
 import { INPUT_DOCS, TYPE_DOCS, connectionManual } from "@/lib/canvas-ai/assist-prompt";
 import { baseHandleId } from "@/components/canvas/lib/canvas-types";
+import { canvasImageFiles, canvasVideoFiles } from "@/lib/canvas-video-downloads";
 import { getVideoCapabilities } from "@/components/canvas/lib/video-capabilities";
 import { AUDIO_VOICES } from "@/types/audio";
 import { MUSIC_DURATION, MUSIC_SCALES } from "@/types/music";
@@ -23,14 +24,16 @@ import { generateAudio, generateImage, generateMusic, generateText, generateVide
 import { importReference, measureAspect, previewImage, recentUploads, referenceSettings } from "./images";
 import { IMAGE_ASPECTS, IMAGE_SIZES, baseReference, inheritCanvasOps, inheritVideo, loadPrevious, parseJson, staticImageUrls, videoAspectFor } from "./inherit";
 import { startJob, waitForJob, type Job } from "./jobs";
+import { RESULT_KINDS, describeResult, loadResults, organizeResults, searchResults } from "./library";
 import { loadCatalog, loadModels, pickForConversation, pickModel, type GenType, type ProjectModels } from "./models";
-import type { McpUser } from "./oauth";
+import { publicBaseUrl, type McpUser } from "./oauth";
 import { readableError } from "./errors";
 import { modelOfReferences, searchByName } from "./resolve";
 import {
-  DIMENSIONS, KINDS, METRICS, PERIODS, breakdown, change, describeTotals, loadDirectory, namesOf, previousRange, queryUsage, resolveRange, resolveScope, todayInChile, totalsOf, usageNotes,
+  DIMENSIONS, KINDS, METRICS, PERIODS, breakdown, change, describeTotals, loadDirectory, namesOf, matchFilter, previousRange, queryUsage, resolveRange, resolveScope, todayInChile, totalsOf, usageNotes,
   type DateRange, type Dimension, type FilterValue,
 } from "./usage";
+import { IMAGE_MODELS, VIDEO_MODEL_NAMES, creditsUsd, enhance, planEnhance } from "./topaz";
 import { currentView, openConversations } from "./view-state";
 
 const INSTRUCTIONS = `Puerto Studio es la plataforma del equipo creativo para generar texto, imágenes, video, voz y música con IA. Todo vive en conversaciones dentro de proyectos (cliente › proyecto).
@@ -45,6 +48,9 @@ Cómo trabajar:
 - Lo que no indiques se conserva de la original (modelo, proporción, resolución, duración, voz…). Indica un ajuste solo si el usuario lo pide o si lo nuevo es otra pieza que claramente va en otro formato (ej. un afiche vertical a partir de una foto horizontal). Con varias referencias manda la primera generada en Puerto Studio: pon primero la que se ajusta.
 - "la foto que subí", "las que acabo de subir" → que_estoy_viendo: vienen en ultimas_subidas (la más nueva primero) y su url sirve como referencia, primer_cuadro o image_urls. Si no está claro cuál es, mírala con ver_imagen.
 - Una imagen adjunta en este chat no se puede enviar a Puerto Studio. Si el usuario quiere usarla de referencia, dile que la suba con el botón "Subir referencia" (arriba, dentro de un proyecto) y te avise; no la reemplaces por una descripción sin decirlo.
+- Encontrar algo ya hecho ("la foto del faro que hizo Martín en noviembre", "mis favoritos de Lipigas") → buscar_generaciones, no recorras conversaciones una por una. Busca por las palabras del prompt: si no aparece, prueba con menos palabras o sinónimos.
+- Favoritos, etiquetas y colecciones → organizar_resultados. "Más resolución", "en 4K" o "cámara lenta" de algo ya hecho, sin cambiar su contenido → mejorar_resolucion (no lo generes de nuevo).
+- Entregar: link para ver una conversación sin cuenta → compartir_conversacion, solo si el usuario lo pide; todo lo de un canvas en un ZIP → descargar_canvas.
 - Cambiar el título o las instrucciones de una conversación → editar_conversacion.
 - Ubica el proyecto con listar_proyectos y mira sus modelos con ver_proyecto. No inventes proyectos ni modelos.
 - "una conversación tipo estudio con una foto de X y otra de Y" → crear_conversacion tipo estudio y UNA llamada a generar_imagenes con las dos.
@@ -574,6 +580,139 @@ export function createMcpServer(user: McpUser): McpServer {
     inputSchema: { imagen: z.string().describe("URL de la imagen en Puerto Studio o id del resultado") },
     annotations: READ,
   }, guard(async ({ imagen }) => ({ content: [{ type: "image", ...(await previewImage(user, imagen)) }] })));
+
+  // --- Buscar, ordenar y entregar ---
+
+  const resultIds = (max: number) => z.array(z.number().int().positive()).min(1).max(max).describe("Ids de resultados (de buscar_generaciones, ver_conversacion o que_estoy_viendo)");
+
+  server.registerTool("buscar_generaciones", {
+    title: "Buscar generaciones",
+    description: "Busca imágenes, videos, voces y músicas ya hechas (o archivos subidos) en todos los proyectos que ve el usuario, de lo más nuevo a lo más antiguo. Busca por palabras del prompt y por proyecto, autor, modelo, fecha, favoritos, etiqueta o colección.",
+    inputSchema: {
+      texto: z.string().max(300).optional().describe("Palabras que deben estar todas en el prompt, ej. \"faro noche\". Mejor pocas y concretas"),
+      tipo: z.enum(RESULT_KINDS).optional(),
+      proyecto: projectArg.optional(),
+      cliente: z.string().optional().describe("Todos los proyectos de un cliente"),
+      conversacion_id: conversationArg.optional(),
+      autor: z.string().optional().describe("Nombre o correo de quien lo generó; \"yo\" para el usuario"),
+      modelo: z.string().optional(),
+      desde: z.string().optional().describe("AAAA-MM-DD"),
+      hasta: z.string().optional().describe("AAAA-MM-DD, incluido"),
+      favoritos: z.boolean().optional().describe("true: solo favoritos"),
+      etiqueta: z.string().optional(),
+      coleccion: z.string().optional(),
+      antes_de: z.number().int().positive().optional().describe("Id del último resultado recibido, para ver los que siguen"),
+      limite: z.number().int().min(1).max(50).default(15),
+    },
+    annotations: READ,
+  }, guard(async (a) => {
+    let projectIds = a.proyecto === undefined ? undefined : [(await findProject(user, a.proyecto)).id];
+    if (!projectIds && a.cliente) {
+      const own = (await visibleProjects(user)).filter((p) => p.client_name);
+      projectIds = searchByName(own, a.cliente, (p) => [p.client_name!]).map((p) => p.id);
+      if (projectIds.length === 0) throw new AppError(`No encontré proyectos del cliente "${a.cliente}". Busca con listar_proyectos.`);
+    }
+    const dir = a.autor || a.modelo ? await loadDirectory() : null;
+    const me = a.autor && /^(yo|m[ií]o|m[ií]as?|m[ií]os)$/i.test(a.autor.trim());
+    const { results, more } = await searchResults(user, {
+      text: a.texto, kind: a.tipo, projectIds,
+      conversationId: a.conversacion_id === undefined ? undefined : (await getConversation(user, a.conversacion_id)).id,
+      userIds: me ? [user.id] : a.autor ? matchFilter(dir!.usuario, a.autor, "usuario").map((u) => u.id) : undefined,
+      modelIds: a.modelo ? matchFilter(dir!.modelo, a.modelo, "modelo").map((m) => m.id) : undefined,
+      range: a.desde || a.hasta ? resolveRange({ from: a.desde, to: a.hasta }, todayInChile()) : undefined,
+      favorites: a.favoritos, tag: a.etiqueta, collection: a.coleccion, before: a.antes_de, limit: a.limite,
+    });
+    return ok({
+      resultados: results.map(describeResult),
+      ...(more && results.length ? { hay_mas: `Para seguir, repite con antes_de = ${results[results.length - 1].id}` } : {}),
+      ...(results.length === 0 ? { sugerencia: "Nada calza. Prueba con menos palabras, un sinónimo o sin alguno de los filtros." } : {}),
+    });
+  }));
+
+  server.registerTool("organizar_resultados", {
+    title: "Organizar resultados",
+    description: "Marca o desmarca favoritos, pone o quita etiquetas (del proyecto; se crean si no existen) y agrega o saca de colecciones (solo Estudio; se crean si no existen). No borra ni cambia los archivos. Lo ve todo el equipo del proyecto.",
+    inputSchema: {
+      resultados: resultIds(50),
+      favorito: z.boolean().optional().describe("true marca, false desmarca"),
+      agregar_etiquetas: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+      quitar_etiquetas: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+      agregar_a_coleccion: z.string().trim().min(1).max(200).optional(),
+      quitar_de_coleccion: z.string().trim().min(1).max(200).optional(),
+    },
+    annotations: { ...CREATE, idempotentHint: true },
+  }, guard(async (a) => {
+    if (a.favorito === undefined && !a.agregar_etiquetas?.length && !a.quitar_etiquetas?.length && !a.agregar_a_coleccion && !a.quitar_de_coleccion) throw new AppError("Indica qué hacer: favorito, etiquetas o colección.");
+    const { done, notes } = await organizeResults(app, await loadResults(user, a.resultados), {
+      favorite: a.favorito, addTags: a.agregar_etiquetas, removeTags: a.quitar_etiquetas, addTo: a.agregar_a_coleccion, removeFrom: a.quitar_de_coleccion,
+    });
+    return ok({ hecho: done, ...withNotes(notes) });
+  }));
+
+  server.registerTool("mejorar_resolucion", {
+    title: "Mejorar resolución (Topaz)",
+    description: "Aumenta con Topaz la resolución de imágenes o videos ya hechos, sin cambiar su contenido, o pone un video en cámara lenta. Gasta créditos de Topaz. Primero llámala sin confirmar: devuelve la medida final y el costo estimado, sin gastar. Muéstraselo al usuario y repite con confirmar = true solo cuando lo apruebe. Un video tarda varios minutos (ver_trabajo). El original no cambia.",
+    inputSchema: {
+      resultados: resultIds(10).describe("Ids de resultados, todos de la misma conversación"),
+      escala: z.number().int().min(2).max(6).optional().describe("Sin esto, 2. Imágenes 2 a 6; videos 2 o 4"),
+      camara_lenta: z.number().int().min(2).max(8).optional().describe("Solo videos: 2, 4 u 8 veces más lento, en vez de escala"),
+      modelo: z.string().optional().describe(`Solo si el usuario lo pide. Imágenes: ${IMAGE_MODELS.join(", ")}. Videos: ${VIDEO_MODEL_NAMES.join(", ")}`),
+      confirmar: z.boolean().default(false).describe("true procesa y gasta; solo después de que el usuario vio el costo"),
+      esperar_segundos: waitArg(90),
+    },
+    annotations: GENERATE,
+  }, guard(async (a) => {
+    const results = await loadResults(user, a.resultados);
+    if (new Set(results.map((r) => r.conversation_id)).size > 1) throw new AppError("Son resultados de varias conversaciones: haz una llamada por conversación.");
+    const plans = await Promise.all(results.map((r) => planEnhance(r, { scale: a.escala, slowmo: a.camara_lenta, model: a.modelo })));
+    if (!a.confirmar) {
+      const credits = plans.reduce((n, p) => n + (p.existing ? 0 : p.credits), 0);
+      return ok({
+        estimacion: plans.map((p) => ({ resultado_id: p.result.id, tipo: p.kind, modelo: p.modelName, original: `${p.width}×${p.height}`, final: p.settings, ...(p.existing ? { ya_existe: p.existing } : { creditos_topaz: p.credits }) })),
+        total: { creditos_topaz: credits, costo_aprox_usd: creditsUsd(credits) },
+        siguiente: credits ? "No se ha gastado nada. Muestra el costo al usuario y, si lo aprueba, repite la llamada con confirmar = true." : "Ya estaban hechos con esos ajustes: entrega esas URL.",
+      });
+    }
+    const conversation = await getConversation(user, results[0].conversation_id);
+    const id = await startJob({
+      user, conversationId: conversation.id, kind: "topaz", concurrency: 2,
+      items: plans.map((p) => ({ label: `Resultado ${p.result.id}`, model: `Topaz ${p.modelName}`, settings: p.settings })),
+      run: (i) => enhance(app, plans[i]),
+    });
+    return finish(id, conversation, a.esperar_segundos, ["La versión mejorada queda en Topaz Studio del resultado original; el original no cambia."]);
+  }));
+
+  server.registerTool("compartir_conversacion", {
+    title: "Compartir conversación",
+    description: "Crea (o quita) el link público de una conversación: cualquiera que lo tenga ve todas sus imágenes y videos con sus prompts, sin cuenta, incluido lo que se genere después. Compártela solo si el usuario lo pidió de forma explícita para esa conversación. \"estado\" dice si ya está compartida y cuántas visitas tiene.",
+    inputSchema: { conversacion_id: conversationArg, accion: z.enum(["estado", "compartir", "dejar_de_compartir"]) },
+    annotations: { ...CREATE, idempotentHint: true, openWorldHint: true },
+  }, guard(async ({ conversacion_id, accion }) => {
+    const c = await getConversation(user, conversacion_id);
+    const path = `/api/conversations/${c.id}/share`;
+    if (accion !== "estado") await app.json(path, { method: accion === "compartir" ? "POST" : "DELETE" });
+    const s = await app.json<{ is_shared: boolean; share_url: string | null; visit_count: number; shared_at: string | null }>(path);
+    return ok({
+      conversacion: { id: c.id, titulo: c.title }, compartida: s.is_shared,
+      ...(s.is_shared ? { link_publico: s.share_url, visitas: s.visit_count, desde: s.shared_at } : {}),
+      ...(accion === "compartir" ? { aviso: "Quien tenga el link ve todas las imágenes y videos de esta conversación con sus prompts, también los que se agreguen después." } : {}),
+      ...(accion === "dejar_de_compartir" ? { aviso: "El link anterior dejó de funcionar." } : {}),
+    });
+  }));
+
+  server.registerTool("descargar_canvas", {
+    title: "Descargar canvas",
+    description: "Links para bajar en un ZIP todas las imágenes o todos los videos de un canvas, numerados en orden. Se abren en el navegador con la sesión de Puerto Studio iniciada; no sirven para alguien de afuera.",
+    inputSchema: { conversacion_id: conversationArg },
+    annotations: READ,
+  }, guard(async ({ conversacion_id }) => {
+    const c = await getConversation(user, conversacion_id);
+    if (c.generation_type !== "canvas") throw new AppError("El ZIP existe solo para canvas. De otra conversación entrega las url de cada resultado (ver_conversacion).");
+    const [images, videos] = await Promise.all([canvasImageFiles(c.id, user), canvasVideoFiles(c.id, user)]);
+    if (!images || !videos) throw new AppError("Para descargar este canvas hay que ser quien lo creó o miembro del proyecto.");
+    const zip = (what: string, files: unknown[]) => (files.length ? { cantidad: files.length, zip: `${publicBaseUrl()}/api/conversations/${c.id}/canvas/${what}/zip` } : { cantidad: 0 });
+    return ok({ canvas: { id: c.id, titulo: c.title }, imagenes: zip("images", images.files), videos: zip("videos", videos.files) });
+  }));
 
   // --- Canvas ---
 
