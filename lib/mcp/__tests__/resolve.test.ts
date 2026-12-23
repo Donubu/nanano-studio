@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveModel, searchByName, type CatalogModel, type ModelOption } from "../resolve";
+import { parseAppLink, resolveModel, searchByName, type CatalogModel, type ModelOption } from "../resolve";
 
 const model = (id: number, display_name: string, model_id: string, is_default = false): ModelOption => ({ id, display_name, model_id, is_default, api_backend: "gemini" });
 const nb = model(2, "Nano Banana", "models/gemini-2.5-flash-image");
@@ -53,5 +53,17 @@ describe("searchByName", () => {
     expect(find("lipigas")).toHaveLength(2);
     expect(find("caps")).toEqual(["Cápsulas GNL"]);
     expect(find("soprole")).toEqual([]);
+  });
+});
+
+describe("parseAppLink", () => {
+  const base = "https://puerto.studio";
+  it("reconoce conversaciones y proyectos", () => {
+    expect(parseAppLink("https://puerto.studio/lipigas/grafica-libro/conversation/166?x=1", base)).toEqual({ clientSlug: "lipigas", projectSlug: "grafica-libro", conversationId: 166 });
+    expect(parseAppLink(" https://puerto.studio/lipigas/grafica-libro/gallery ", base)).toEqual({ clientSlug: "lipigas", projectSlug: "grafica-libro" });
+  });
+  it("distingue nombres y sitios ajenos", () => {
+    expect(parseAppLink("lipigas gráfica libro", base)).toBeNull();
+    expect(parseAppLink("https://otro.cl/a/b/conversation/1", base)).toEqual({ foreign: true });
   });
 });

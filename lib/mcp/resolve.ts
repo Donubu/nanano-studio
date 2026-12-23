@@ -34,6 +34,27 @@ export function searchByName<T>(items: T[], query: string, nameOf: (item: T) => 
   });
 }
 
+/**
+ * Enlace de la app pegado por el usuario: /cliente/proyecto[/conversation/ID].
+ * null si no es una dirección; `foreign` si es de otro sitio.
+ */
+export function parseAppLink(text: string, baseUrl: string): { clientSlug?: string; projectSlug?: string; conversationId?: number; foreign?: true } | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (url.host !== new URL(baseUrl).host) return { foreign: true };
+  const [clientSlug, projectSlug, section, id] = url.pathname.split("/").filter(Boolean);
+  return {
+    clientSlug,
+    projectSlug,
+    ...(section === "conversation" && /^\d+$/.test(id ?? "") ? { conversationId: Number(id) } : {}),
+  };
+}
+
 export interface ModelOption {
   id: number;
   model_id: string;

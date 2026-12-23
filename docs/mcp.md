@@ -17,6 +17,8 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 |---|---|
 | `listar_proyectos`, `ver_proyecto` | Proyectos visibles; modelos habilitados y conversaciones recientes |
 | `listar_conversaciones`, `ver_conversacion`, `crear_conversacion` | Todos los tipos: texto, imagen, video, audio, musica, estudio, canvas |
+| `que_estoy_viendo` | Proyecto, conversación, nodos seleccionados y últimos resultados que el usuario tiene abiertos en la app |
+| `editar_conversacion` | Título e instrucciones |
 | `enviar_mensaje` | Texto (chat con historial, o suelto en Estudio) |
 | `generar_imagenes` | Hasta 12 por llamada, cada una con su modelo, proporción, resolución y referencias |
 | `generar_videos` | Hasta 4 por llamada, con primer/último cuadro o referencias |
@@ -25,6 +27,16 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 | `guia_canvas`, `ver_canvas`, `editar_canvas`, `ejecutar_canvas` | Armar un canvas y generarlo |
 
 Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones.
+
+Donde se pide un proyecto o una conversación también se acepta su enlace de la app (`parseAppLink`).
+
+### Qué está viendo el usuario
+
+El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) qué proyecto, conversación y nodos tiene abiertos cada pestaña: al cambiar, al volver a la ventana y cada minuto. Se guardan solo ids en Redis (`lib/mcp/view-state.ts`), vencen a los 5 minutos sin señal y se borran al cerrar la pestaña. Manda la pestaña que se usó último. Cada usuario solo lee lo suyo y el acceso se verifica al leer.
+
+### Navegador vs. MCP
+
+`INSTRUCTIONS` (`lib/mcp/server.ts`) le pide a Claude usar siempre estas herramientas y no Claude in Chrome, y explica cómo ajustar algo ya generado. Se repite en la descripción de las herramientas porque no todos los clientes muestran las instrucciones del servidor.
 
 ## Fuera de esta versión
 

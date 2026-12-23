@@ -90,6 +90,7 @@ import {HomeView} from "@/components/studio/home-view";
 import {ClientView} from "@/components/studio/client-view";
 import {ProjectView} from "@/components/studio/project-view";
 import type {CreateRequest, HomeScreen, RecentWork, StudioProject} from "@/components/studio/types";
+import { useViewPresence } from "@/components/studio/view-presence";
 
 // Helper function to get the icon for a conversation based on its generation type
 function getConversationIcon(generationType: string | undefined, className: string) {
@@ -3449,6 +3450,9 @@ export function ChatInterface() {
     const selectedProjectModel = projectModels.find((m) => m.model_id === selectedModelId);
 
     // ---- Navegación del menú superior ----
+    // Claude (MCP) puede preguntar qué tiene abierto el usuario.
+    useViewPresence(selectedProjectId, activeTabId ? tabConversations[activeTabId]?.id ?? null : null);
+
     const goHome = (screen: HomeScreen) => {
         const atRoot = window.location.pathname === "/";
         fromUrlHandled.current = true; // el usuario ya navegó: manda él, no la URL inicial

@@ -25,12 +25,18 @@ import { loadCatalog, loadModels, pickForConversation, pickModel, type GenType, 
 import type { McpUser } from "./oauth";
 import { readableError } from "./errors";
 import { searchByName } from "./resolve";
+import { currentView } from "./view-state";
 
 const INSTRUCTIONS = `Puerto Studio es la plataforma del equipo creativo para generar texto, imágenes, video, voz y música con IA. Todo vive en conversaciones dentro de proyectos (cliente › proyecto).
 
 Tipos de conversación: texto (chat con historial), imagen, video, audio (voz), música, estudio (una galería que mezcla imágenes, videos y textos sueltos) y canvas (nodos conectados: la salida de uno alimenta a otro).
 
+Usa SIEMPRE estas herramientas para crear, ajustar o revisar algo de Puerto Studio. No abras la app en el navegador ni hagas clics en ella (Claude in Chrome, control del computador): es mucho más lento y propenso a errores, y los cambios que haces por acá aparecen solos en la pantalla del usuario. El navegador queda solo para lo que ninguna herramienta cubre, o si el usuario lo pide; en ese caso dile antes qué falta.
+
 Cómo trabajar:
+- "esto", "esta conversación", "este canvas", "el nodo que tengo seleccionado" o cualquier pedido sin decir dónde → que_estoy_viendo. No mires la pantalla para averiguarlo. Si el usuario pega un enlace de Puerto Studio, úsalo tal cual como proyecto o conversacion_id.
+- Ajustar algo ya generado ("hazla más oscura", "cambia el fondo", "otra versión") → en estudio, imagen o video: generar_imagenes con referencias = [id del resultado] y un prompt que diga qué cambia y qué se mantiene. En un canvas: editar_canvas (update_node) sobre el nodo que ya existe y ejecutar_canvas en modo nodos con ese nodo; no crees nodos nuevos para un ajuste.
+- Cambiar el título o las instrucciones de una conversación → editar_conversacion.
 - Ubica el proyecto con listar_proyectos y mira sus modelos con ver_proyecto. No inventes proyectos ni modelos.
 - "una conversación tipo estudio con una foto de X y otra de Y" → crear_conversacion tipo estudio y UNA llamada a generar_imagenes con las dos.
 - "un canvas donde una imagen alimente un video" → crear_conversacion tipo canvas, guia_canvas, editar_canvas con los nodos y conexiones, y ejecutar_canvas solo si el usuario quiere generar.
@@ -44,8 +50,8 @@ const TYPES = { texto: "text", imagen: "image", video: "video", audio: "audio", 
 const typeSchema = z.enum(Object.keys(TYPES) as [keyof typeof TYPES, ...(keyof typeof TYPES)[]]);
 
 const IMAGE_ASPECTS = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"] as const;
-const projectArg = z.union([z.string(), z.number()]).describe("Id del proyecto o su nombre, con el cliente si ayuda (ej. \"lipigas gráfica libro\")");
-const conversationArg = z.number().int().positive().describe("Id de la conversación");
+const projectArg = z.union([z.string(), z.number()]).describe("Id del proyecto su nombre, con el cliente si ayuda (ej. \"lipigas gráfica libro\"), o su enlace");
+const conversationArg = z.union([z.number(), z.string()]).describe("Id de la conversación o su enlace");
 const modelArg = z.string().optional().describe("Nombre del modelo (ver_proyecto los lista). Sin esto se usa el de la conversación o el predeterminado del proyecto");
 const refsArg = z.array(z.string()).max(10).optional().describe("Imágenes de referencia: URL https o id de un resultado de Puerto Studio");
 const waitArg = (def: number) => z.number().int().min(0).max(180).default(def).describe("Segundos a esperar el resultado antes de responder con el trabajo en curso");
@@ -121,7 +127,7 @@ export function createMcpServer(user: McpUser): McpServer {
   };
 
   /** Conversación verificada + modelos de su proyecto, para generar. */
-  const prepare = async (id: number, allowed: ConversationType[], what: string) => {
+  const prepare = async (id: number | string, allowed: ConversationType[], what: string) => {
     const conversation = await getConversation(user, id);
     requireType(conversation, allowed, what);
     const [models, catalog] = await Promise.all([loadModels(app, requireProject(conversation)), loadCatalog()]);
@@ -134,6 +140,35 @@ export function createMcpServer(user: McpUser): McpServer {
     ok(describeJob(await waitForJob(user, jobId, wait), conversation, notes));
 
   // --- Proyectos y conversaciones ---
+
+  server.registerTool("que_estoy_viendo", {
+    title: "Qué estoy viendo",
+    description: "Qué tiene abierto ahora el usuario en Puerto Studio: proyecto, conversación, nodos seleccionados del canvas y últimos resultados. Úsala cuando diga \"esto\", \"este canvas\", \"el nodo seleccionado\" o no diga dónde trabajar, en vez de mirar su pantalla o abrir el navegador.",
+    annotations: READ,
+  }, guard(async () => {
+    const view = await currentView(user.id);
+    if (!view) return ok({ abierto: false, detalle: "El usuario no tiene Puerto Studio abierto. Pregúntale en qué proyecto o conversación trabajar, o pídele el enlace." });
+    const hace = Math.max(0, Math.round((Date.now() - view.active_at) / 1000));
+    const base = { abierto: true, ...(view.active_at ? { usado_hace_segundos: hace } : {}) };
+    if (!view.conversation_id) {
+      const p = view.project_id ? await findProject(user, view.project_id) : null;
+      return ok({ ...base, pantalla: p ? "proyecto" : "inicio", ...(p ? { proyecto: { id: p.id, nombre: projectName(p), enlace: projectUrl(p) } } : {}) });
+    }
+    const c = await getConversation(user, view.conversation_id);
+    const conversation = { ...describeConversation(c), proyecto_id: c.project_id };
+    if (c.generation_type === "canvas") {
+      const nodes = describeCanvas(await loadCanvas(app, c.id)).nodos;
+      const selected = new Set(view.node_ids);
+      return ok({ ...base, pantalla: "canvas", conversacion: conversation, nodos_en_el_canvas: nodes.length, nodos_seleccionados: nodes.filter((n) => selected.has(n.id)) });
+    }
+    const [rows] = await pool.execute<(RowDataPacket & { id: number; content_type: string; url: string })[]>(
+      `SELECT id, content_type, COALESCE(video_url, image_url, audio_url, music_url) AS url FROM messages
+        WHERE conversation_id = ? AND role = 'model' AND status = 'completed' AND deleted_at IS NULL
+          AND COALESCE(video_url, image_url, audio_url, music_url) IS NOT NULL ORDER BY id DESC LIMIT 6`,
+      [c.id],
+    );
+    return ok({ ...base, pantalla: "conversación", conversacion: conversation, ultimos_resultados: rows.map((r) => ({ id: r.id, tipo: r.content_type, url: r.url })) });
+  }));
 
   server.registerTool("listar_proyectos", {
     title: "Listar proyectos",
@@ -207,6 +242,23 @@ export function createMcpServer(user: McpUser): McpServer {
     return ok({ ...describeConversation(await getConversation(user, created.id)), ...withNotes(notes) });
   }));
 
+  server.registerTool("editar_conversacion", {
+    title: "Editar conversación",
+    description: "Cambia el título de una conversación o, si es de texto, sus instrucciones de sistema. No toca lo generado.",
+    inputSchema: {
+      conversacion_id: conversationArg,
+      titulo: z.string().trim().min(1).max(200).optional(),
+      instrucciones: z.string().max(20000).optional().describe("Solo tipo texto: reemplaza las instrucciones de sistema"),
+    },
+    annotations: { ...CREATE, idempotentHint: true },
+  }, guard(async ({ conversacion_id, titulo, instrucciones }) => {
+    const c = await getConversation(user, conversacion_id);
+    if (instrucciones !== undefined) requireType(c, ["text"], "un chat con instrucciones");
+    if (titulo === undefined && instrucciones === undefined) throw new AppError("Indica el título o las instrucciones nuevas.");
+    await app.json(`/api/conversations/${c.id}`, { method: "PUT", body: { title: titulo, system_instruction: instrucciones } });
+    return ok(describeConversation(await getConversation(user, c.id)));
+  }));
+
   server.registerTool("ver_conversacion", {
     title: "Ver conversación",
     description: "Últimos mensajes y resultados de una conversación, con sus URLs e ids (sirven como referencia para otras generaciones). Para un canvas usa ver_canvas.",
@@ -269,7 +321,7 @@ export function createMcpServer(user: McpUser): McpServer {
 
   server.registerTool("generar_imagenes", {
     title: "Generar imágenes",
-    description: "Genera una o varias imágenes en una conversación de tipo estudio, imagen o video. Cada una con su propio prompt, modelo, proporción y resolución: pide todas en una sola llamada. Gasta créditos.",
+    description: "Genera una o varias imágenes en una conversación de tipo estudio, imagen o video, o ajusta una ya hecha (pon su id en referencias y di qué cambia y qué se mantiene). Cada una con su propio prompt, modelo, proporción y resolución: pide todas en una sola llamada. Gasta créditos.",
     inputSchema: {
       conversacion_id: conversationArg,
       imagenes: z.array(z.object({
@@ -461,7 +513,7 @@ export function createMcpServer(user: McpUser): McpServer {
 
   server.registerTool("editar_canvas", {
     title: "Editar canvas",
-    description: "Crea, cambia, conecta o borra nodos de un canvas; no genera nada. Los nodos nuevos llevan un ref tuyo para conectarlos en la misma llamada, y se ubican solos. Lee antes guia_canvas (y ver_canvas si ya tiene nodos). Borra nodos solo si el usuario lo pide.",
+    description: "Crea, ajusta (prompt, modelo, proporción…), conecta o borra nodos de un canvas; no genera nada. El usuario ve los cambios en vivo si lo tiene abierto: no hace falta el navegador. Los nodos nuevos llevan un ref tuyo para conectarlos en la misma llamada, y se ubican solos. Lee antes guia_canvas (y ver_canvas si ya tiene nodos). Borra nodos solo si el usuario lo pide.",
     inputSchema: {
       conversacion_id: conversationArg,
       ops: z.array(opSchema).min(1).max(MAX_OPS),

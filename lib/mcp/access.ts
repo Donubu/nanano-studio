@@ -7,7 +7,7 @@ import type { RowDataPacket } from "mysql2";
 import pool from "@/lib/db";
 import { generateSlug } from "./slug";
 import { publicBaseUrl, type McpUser } from "./oauth";
-import { searchByName } from "./resolve";
+import { parseAppLink, searchByName } from "./resolve";
 import { AppError } from "./app-client";
 
 export type ConversationType = "text" | "image" | "video" | "audio" | "music" | "full" | "canvas";
@@ -56,12 +56,21 @@ export function projectName(p: { title: string; client_name: string | null }): s
   return p.client_name ? `${p.client_name} › ${p.title}` : p.title;
 }
 
-/** Proyecto por id o por nombre ("lipigas gráfica libro"). */
+/** Proyecto por id, por nombre ("lipigas gráfica libro") o por su enlace. */
 export async function findProject(user: McpUser, query: string | number): Promise<ProjectRef> {
   const projects = await visibleProjects(user);
   const raw = String(query).trim();
   const byId = /^\d+$/.test(raw) ? projects.find((p) => p.id === Number(raw)) : undefined;
   if (byId) return byId;
+  const link = parseAppLink(raw, publicBaseUrl());
+  if (link) {
+    if (link.foreign) throw new AppError("Ese enlace no es de Puerto Studio.");
+    const bySlug = projects.filter((p) => generateSlug(p.client_name ?? "") === link.clientSlug && generateSlug(p.title) === link.projectSlug);
+    if (bySlug.length === 1) return bySlug[0];
+    throw new AppError(bySlug.length > 1
+      ? `Ese enlace calza con varios proyectos: ${bySlug.map((p) => `${projectName(p)} (id ${p.id})`).join("; ")}. Usa el id.`
+      : "Ese enlace no corresponde a un proyecto que puedas ver.");
+  }
   const found = searchByName(projects, raw, (p) => [p.title, `${p.client_name ?? ""} ${p.title}`]);
   if (found.length === 1) return found[0];
   const show = (list: ProjectRef[]) => list.slice(0, 15).map((p) => `${projectName(p)} (id ${p.id})`).join("; ");
@@ -69,7 +78,11 @@ export async function findProject(user: McpUser, query: string | number): Promis
   throw new AppError(`No encontré el proyecto "${raw}". Busca con listar_proyectos.`);
 }
 
-export async function getConversation(user: McpUser, id: number): Promise<ConversationRef> {
+/** Conversación por id o por su enlace. */
+export async function getConversation(user: McpUser, ref: number | string): Promise<ConversationRef> {
+  const raw = String(ref).trim();
+  const id = /^\d+$/.test(raw) ? Number(raw) : parseAppLink(raw, publicBaseUrl())?.conversationId;
+  if (!id) throw new AppError(`"${raw}" no es una conversación de Puerto Studio: usa su id o su enlace (…/conversation/123).`);
   const [rows] = await pool.execute<ConversationRef[]>(
     `SELECT c.id, c.user_id, c.title, c.generation_type, c.model_id AS selected_model_id, c.updated_at, c.project_id, p.title AS project_title, cl.name AS client_name
        FROM conversations c

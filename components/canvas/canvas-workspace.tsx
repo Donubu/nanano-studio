@@ -86,6 +86,7 @@ import type { CharacterMaterializeResult, ScriptMaterializeOptions } from "./can
 import { CursorOverlay } from "./collaboration/cursor-overlay";
 import { PresenceBar } from "./collaboration/presence-bar";
 import { ConnectorGhost } from "./collaboration/connector-ghost";
+import { useSelectedNodesPresence } from "@/components/studio/view-presence";
 
 const edgeTypes = {
   labeled: LabeledEdge,
@@ -1924,6 +1925,7 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
     [nodes],
   );
   const selectedNodeIds = useMemo(() => new Set(selectedKey ? selectedKey.split(",") : []), [selectedKey]);
+  useSelectedNodesPresence(selectedKey);
   // --- Uso en otros canvas (vinculados) ---
   // Dónde se usan los Personajes / Escenas de este canvas. Se carga al abrir y
   // al volver a la ventana (otro canvas pudo vincular o desconectar algo).
