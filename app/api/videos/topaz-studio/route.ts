@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { ResultSetHeader } from "mysql2";
 import {
   TOPAZ_VIDEO_MODELS,
@@ -61,6 +62,9 @@ export async function POST(request: NextRequest) {
         error: "Parámetros requeridos: videoUrl, messageId, duration, model"
       }, { status: 400 });
     }
+
+    const denied = await denyMessage(session.user, messageId);
+    if (denied) return denied;
 
     // Validate model
     if (!TOPAZ_VIDEO_MODELS[model]) {

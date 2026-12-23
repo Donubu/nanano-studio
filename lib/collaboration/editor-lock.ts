@@ -13,6 +13,12 @@ import type { CollabUser } from "./types";
 /** Cuánto conserva Claude el turno después de su último cambio. */
 export const HOLD_LINGER_MS = 60_000;
 
+/**
+ * Margen para quien acaba de perder el turno: al cerrar la pestaña, sus últimos
+ * cambios llegan al servidor cuando el turno ya pasó a otra persona.
+ */
+export const HANDOFF_GRACE_MS = 15_000;
+
 export interface EditorState {
   editorUserId: number | null;
   /** Para mostrarlo cuando quien edita no está en la sala (edita desde Claude). */
@@ -36,8 +42,19 @@ interface Room {
 
 // En globalThis: el servidor de colaboración y las rutas de Next cargan copias
 // distintas de este módulo dentro del mismo proceso.
-const g = globalThis as unknown as { __canvasRooms?: Map<number, Room> };
+const g = globalThis as unknown as {
+  __canvasRooms?: Map<number, Room>;
+  __canvasHandoffs?: Map<number, { userId: number; until: number }>;
+};
 const rooms = (g.__canvasRooms ??= new Map());
+// Quién tuvo el turno recién. Aparte de la sala: puede haber quedado vacía.
+const handoffs = (g.__canvasHandoffs ??= new Map());
+
+function rememberHandoff(conversationId: number, userId: number): void {
+  const now = Date.now();
+  for (const [id, h] of handoffs) if (h.until <= now) handoffs.delete(id);
+  handoffs.set(conversationId, { userId, until: now + HANDOFF_GRACE_MS });
+}
 
 function roomOf(conversationId: number): Room {
   let room = rooms.get(conversationId);
@@ -48,8 +65,10 @@ function roomOf(conversationId: number): Room {
 function settle(conversationId: number): EditorState {
   const room = rooms.get(conversationId);
   if (!room) return { editorUserId: null, editorName: null };
+  const previous = room.editor;
   if (room.hold) room.editor = room.hold.userId;
   else if (room.editor === null || !room.present.has(room.editor)) room.editor = room.present.keys().next().value ?? null;
+  if (previous !== null && previous !== room.editor) rememberHandoff(conversationId, previous);
   if (room.editor === null) {
     rooms.delete(conversationId);
     return { editorUserId: null, editorName: null };
@@ -59,6 +78,15 @@ function settle(conversationId: number): EditorState {
 }
 
 export const editorState = settle;
+
+/** Nombre de quien impide que esta persona cambie el canvas, o null si puede. */
+export function canvasWriteBlock(conversationId: number, userId: number): string | null {
+  const { editorUserId, editorName } = settle(conversationId);
+  if (editorUserId === null || editorUserId === userId) return null;
+  const handoff = handoffs.get(conversationId);
+  if (handoff?.userId === userId && handoff.until > Date.now()) return null;
+  return editorName;
+}
 
 export function presentUsers(conversationId: number): CollabUser[] {
   return [...(rooms.get(conversationId)?.present.values() ?? [])].map((p) => p.user);

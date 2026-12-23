@@ -41,7 +41,7 @@ app/
         imagen/           # Image generation
         video/            # Video generation
         audio/            # Audio/TTS generation
-        music/            # Music generation (save/discard)
+        music/            # Music generation (save)
     dashboard/            # Stats, analytics, workers, generations
     health/               # Health check endpoint (excluded from auth)
     images/               # Image upscale, Topaz Studio
@@ -143,6 +143,7 @@ docker-compose.coolify.yml  # Production stack (Coolify): web + 3 workers + redi
 ### Access Control
 - Todos ven todos los proyectos y sus trabajos, menos los proyectos personales (`is_personal`, solo su dueño) y los ocultos (`hidden`). El administrador ve todo
 - La regla vive en `lib/project-access.ts`: `accessibleProject`, `canReadConversation` y `READABLE_CONVERSATION_SQL` para listados. Una ruta nueva que lea un proyecto o conversación la usa
+- Toda ruta de `app/api/conversations/[id]` y `app/api/messages/[id]` usa una guarda de `lib/access-guard.ts` (`denyConversation`, `denyMessage`, o `denyCanvasEdit` si cambia un canvas: 423 si lo edita otra persona). Lo verifica `lib/__tests__/route-guards.test.ts`
 - `LIMIT ?` con números falla con `pool.execute` en MySQL 8.4: usar `pool.query`
 
 ### Database

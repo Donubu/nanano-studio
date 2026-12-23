@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyConversation } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import crypto from "crypto";
 
@@ -18,6 +19,8 @@ export async function GET(
     }
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
 
     const [rows] = await pool.execute<RowDataPacket[]>(
@@ -59,6 +62,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
 
     // Check conversation exists and get current share state
@@ -109,6 +114,8 @@ export async function DELETE(
     }
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
 
     const [result] = await pool.execute<ResultSetHeader>(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyTopazVideo } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { uploadToS3 } from "@/lib/s3";
 import { getVideoRequestStatus } from "@/lib/topaz-video";
@@ -46,6 +47,8 @@ export async function GET(
     }
 
     const { requestId } = await params;
+    const denied = await denyTopazVideo(session.user, requestId);
+    if (denied) return denied;
 
     if (!requestId) {
       return NextResponse.json({ error: "requestId requerido" }, { status: 400 });

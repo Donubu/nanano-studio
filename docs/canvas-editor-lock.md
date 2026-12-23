@@ -54,17 +54,16 @@ están en la misma instancia, así que el orden de llegada y el lock son
 consistentes. En un switch de deploy la sala se reforma en el nuevo slot y el
 editor se reasigna al primer reconectado.
 
-En el navegador el control es **solo de cliente**: los endpoints REST de escritura
-del canvas NO verifican quién tiene el turno (el MCP sí lo hace, antes de llamarlos). Un cliente modificado podría escribir igual.
+## Control en el servidor
+Las rutas que cambian un canvas usan `denyCanvasEdit` (`lib/access-guard.ts`) y
+responden 423 (`code: "CANVAS_LOCKED"`) si edita otra persona. Sin nadie presente
+se puede escribir. Dos excepciones, para no perder trabajo:
 
-## TODO futuro — enforcement server-side (NO implementado)
-Decisión explícita: dejarlo documentado, no hacerlo ahora. Cuando se quiera un
-lock robusto:
-
-En los endpoints de mutación (`canvas/route.ts` PUT, `canvas/nodes`,
-`canvas/edges`, `canvas/from-template`), rechazar con 403 si `editorState` dice
-que edita otra persona. Corren en el mismo proceso, así que no hace falta Redis
-mientras haya un solo contenedor `web`.
+- **Margen de 15 s** (`HANDOFF_GRACE_MS`) para quien acaba de perder el turno: los
+  últimos cambios se envían al cerrar la pestaña y llegan con el turno ya traspasado.
+- **Resultado de una generación en curso** (PATCH de `canvas/nodes` con `status`
+  `completed` o `error`): se guarda aunque el turno haya pasado a otra persona, pero
+  solo el resultado (`lib/canvas-result.ts`), sin tocar nombre, posición ni prompt.
 
 ## Relacionado
 - Cambio gemelo de la misma tanda: se quitó el "Run All" global del toolbar y

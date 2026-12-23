@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface MessageTagRow extends RowDataPacket {
@@ -30,6 +31,8 @@ export async function GET(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
 
     // Verify user has access to message
     const [messages] = await pool.execute<MessageRow[]>(`
@@ -79,6 +82,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
     const body = await request.json();
     const { tag_id } = body;
 
@@ -160,6 +165,8 @@ export async function DELETE(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
     const { searchParams } = new URL(request.url);
     const tagId = searchParams.get("tag_id");
 

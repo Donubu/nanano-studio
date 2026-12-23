@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOLD_LINGER_MS, claimCanvas, editorState, joinCanvas, leaveCanvas, presentUsers } from "../editor-lock";
+import { HANDOFF_GRACE_MS, HOLD_LINGER_MS, canvasWriteBlock, claimCanvas, editorState, joinCanvas, leaveCanvas, presentUsers } from "../editor-lock";
 
 const user = (userId: number, name: string) => ({ userId, name, image: null, color: "#fff" });
 const ana = user(1, "Ana");
@@ -100,5 +100,34 @@ describe("turno desde Claude", () => {
     joinCanvas(id, beto, "b");
     claim(ana);
     expect(leaveCanvas(id, 1, "a")).toMatchObject({ editorUserId: 1, editorName: "Ana (desde Claude)", changed: true, left: true });
+  });
+});
+
+describe("escrituras en el servidor", () => {
+  it("solo escribe quien tiene el turno; sin nadie presente, cualquiera", () => {
+    expect(canvasWriteBlock(id, 2)).toBeNull();
+    joinCanvas(id, ana, "a");
+    joinCanvas(id, beto, "b");
+    expect(canvasWriteBlock(id, 1)).toBeNull();
+    expect(canvasWriteBlock(id, 2)).toBe("Ana");
+    expect(canvasWriteBlock(id, 3)).toBe("Ana");
+  });
+
+  it("quien cierra alcanza a guardar sus últimos cambios, y después ya no", () => {
+    joinCanvas(id, ana, "a");
+    joinCanvas(id, beto, "b");
+    leaveCanvas(id, 1, "a");
+    expect(canvasWriteBlock(id, 1)).toBeNull();
+    expect(canvasWriteBlock(id, 2)).toBeNull();
+    vi.advanceTimersByTime(HANDOFF_GRACE_MS);
+    expect(canvasWriteBlock(id, 1)).toBe("Beto");
+  });
+
+  it("el margen vale aunque la sala haya quedado vacía un momento", () => {
+    joinCanvas(id, ana, "a");
+    leaveCanvas(id, 1, "a");
+    joinCanvas(id, beto, "b");
+    expect(canvasWriteBlock(id, 1)).toBeNull();
+    expect(canvasWriteBlock(id, 3)).toBe("Beto");
   });
 });

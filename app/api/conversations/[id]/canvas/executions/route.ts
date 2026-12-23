@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyConversation } from "@/lib/access-guard";
 import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
@@ -146,6 +147,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const body = await request.json();
     const { node_id, node_type, run_id, model_name, status, duration_ms, error_message, output_message_id } = body as {
       node_id: string;

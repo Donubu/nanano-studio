@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyTopazVideo } from "@/lib/access-guard";
 import { completeVideoUpload } from "@/lib/topaz-video";
 
 const TOPAZ_API_KEY = process.env.TOPAZ_API_KEY || "";
@@ -24,6 +25,8 @@ export async function POST(
     }
 
     const { requestId } = await params;
+    const denied = await denyTopazVideo(session.user, requestId);
+    if (denied) return denied;
 
     if (!requestId) {
       return NextResponse.json({ error: "requestId requerido" }, { status: 400 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { RowDataPacket } from "mysql2";
 
 interface TopazVideoEdit extends RowDataPacket {
@@ -42,6 +43,8 @@ export async function GET(
     }
 
     const { messageId } = await params;
+    const denied = await denyMessage(session.user, messageId);
+    if (denied) return denied;
     const messageIdNum = parseInt(messageId);
 
     if (isNaN(messageIdNum)) {

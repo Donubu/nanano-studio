@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyCanvasEdit } from "@/lib/access-guard";
 import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
@@ -144,6 +145,8 @@ export async function PUT(
     }
 
     const { id } = await params;
+    const denied = await denyCanvasEdit(session.user, id);
+    if (denied) return denied;
     const conversation = await verifyConversationAccess(id);
     if (!conversation) {
       return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });

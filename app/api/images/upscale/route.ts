@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { uploadToS3 } from "@/lib/s3";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { ResultSetHeader } from "mysql2";
 import { calculateTopazCredits } from "@/lib/cost-calculator";
 
@@ -68,6 +69,11 @@ export async function POST(request: NextRequest) {
     // Verificar que la imagen no exceda 1920px
     if (width > 1920) {
       return NextResponse.json({ error: "La imagen excede 1920px de ancho" }, { status: 400 });
+    }
+
+    if (messageId) {
+      const denied = await denyMessage(session.user, messageId);
+      if (denied) return denied;
     }
 
     const url2x = get2xUrl(imageUrl);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyConversation } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { uploadToS3 } from "@/lib/s3";
 
@@ -16,6 +17,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
 
     // Verify conversation exists

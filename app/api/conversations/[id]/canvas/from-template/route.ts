@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyCanvasEdit } from "@/lib/access-guard";
 import { RowDataPacket } from "mysql2";
 import { remapCharacterIds, remapImageOutputs } from "@/components/canvas/lib/character";
 import type { TemplateNode, TemplateEdge } from "@/lib/canvas-templates";
@@ -43,6 +44,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyCanvasEdit(session.user, id);
+    if (denied) return denied;
     const [convRows] = await pool.execute<ConversationCheckRow[]>(
       `SELECT id, user_id FROM conversations WHERE id = ? AND deleted_at IS NULL`,
       [id]

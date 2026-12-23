@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { RowDataPacket } from "mysql2";
 
 // GET - Get reference images for a model message (finds the previous user message's images)
@@ -15,6 +16,8 @@ export async function GET(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
 
     // Find the model message
     const [modelMessages] = await pool.execute<RowDataPacket[]>(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface MessageRow extends RowDataPacket {
@@ -24,6 +25,8 @@ export async function POST(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
 
     // Verify user has access to message
     const [messages] = await pool.execute<MessageRow[]>(`
@@ -73,6 +76,8 @@ export async function GET(
     }
 
     const { id } = await params;
+    const denied = await denyMessage(session.user, id);
+    if (denied) return denied;
 
     // Verify user has access to message
     const [messages] = await pool.execute<MessageRow[]>(`

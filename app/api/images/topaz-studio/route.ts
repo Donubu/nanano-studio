@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { uploadToS3 } from "@/lib/s3";
 import pool from "@/lib/db";
+import { denyMessage } from "@/lib/access-guard";
 import { ResultSetHeader } from "mysql2";
 import sharp from "sharp";
 import {
@@ -76,6 +77,9 @@ export async function POST(request: NextRequest) {
         error: "Parámetros requeridos: imageUrl, messageId, width, height, scaleFactor, model"
       }, { status: 400 });
     }
+
+    const denied = await denyMessage(session.user, messageId);
+    if (denied) return denied;
 
     // Validate model
     if (!TOPAZ_MODELS[model]) {

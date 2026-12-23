@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyConversation } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 // GET - Get collection details with all its generation items
@@ -15,6 +16,8 @@ export async function GET(
     }
 
     const { id, collectionId } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
     const colId = parseInt(collectionId);
     // Verify conversation + collection access
@@ -171,6 +174,8 @@ export async function PATCH(
     }
 
     const { id, collectionId } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
     const colId = parseInt(collectionId);
     const [convRows] = await pool.execute<RowDataPacket[]>(
@@ -210,6 +215,8 @@ export async function DELETE(
     }
 
     const { id, collectionId } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
     const colId = parseInt(collectionId);
     const [convRows] = await pool.execute<RowDataPacket[]>(

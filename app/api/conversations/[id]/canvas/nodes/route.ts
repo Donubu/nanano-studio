@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyCanvasEdit, denyCanvasTurn, denyConversation } from "@/lib/access-guard";
+import { resultOnly } from "@/lib/canvas-result";
 import { RowDataPacket } from "mysql2";
 import { broadcastCanvasEvent, broadcastCanvasEventVolatile } from "@/lib/canvas-socket";
 
@@ -75,6 +77,8 @@ export async function POST(
     if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
     const { id } = await params;
+    const denied = await denyCanvasEdit(session.user, id);
+    if (denied) return denied;
     const conversation = await verifyConversationAccess(id);
     if (!conversation) return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
 
@@ -163,6 +167,8 @@ export async function PATCH(
     if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
     const { id } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversation = await verifyConversationAccess(id);
     if (!conversation) return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
 
@@ -183,7 +189,7 @@ export async function PATCH(
       error_message?: string | null;
     };
 
-    const items: PatchItem[] = [];
+    let items: PatchItem[] = [];
     if (Array.isArray(body?.updates) && typeof body.updates[0] === "object" && "id" in body.updates[0]) {
       items.push(...(body.updates as PatchItem[]));
     } else if (typeof body?.nodeId === "string" && body?.updates) {
@@ -194,6 +200,22 @@ export async function PATCH(
 
     if (items.length === 0) {
       return NextResponse.json({ error: "Sin updates" }, { status: 400 });
+    }
+
+    // Sin el turno solo se guarda el resultado de una generación que ya estaba
+    // en curso cuando el turno pasó a otra persona.
+    const locked = denyCanvasTurn(session.user, id);
+    if (locked) {
+      const results: PatchItem[] = [];
+      for (const it of items) {
+        const [rows] = await pool.execute<CanvasNodeRow[]>(
+          "SELECT config FROM canvas_nodes WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL", [it.id, id]);
+        const raw = rows[0]?.config;
+        const result = rows[0] ? resultOnly(it, (typeof raw === "string" ? JSON.parse(raw) : raw) ?? {}) : null;
+        if (!result) return locked;
+        results.push(result);
+      }
+      items = results;
     }
 
     const isMoveOnly = items.every((it) => {
@@ -269,6 +291,8 @@ export async function DELETE(
     if (!session?.user) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
     const { id } = await params;
+    const denied = await denyCanvasEdit(session.user, id);
+    if (denied) return denied;
     const conversation = await verifyConversationAccess(id);
     if (!conversation) return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
 

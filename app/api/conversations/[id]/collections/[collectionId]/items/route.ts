@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { denyConversation } from "@/lib/access-guard";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 // POST - Add items to collection
@@ -15,6 +16,8 @@ export async function POST(
     }
 
     const { id, collectionId } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
     const colId = parseInt(collectionId);
     // Verify collection + conversation access
@@ -45,8 +48,9 @@ export async function POST(
     for (const msgId of messageIds) {
       try {
         await pool.execute<ResultSetHeader>(
-          `INSERT IGNORE INTO collection_items (collection_id, message_id, sort_order) VALUES (?, ?, ?)`,
-          [colId, msgId, sortOrder++]
+          `INSERT IGNORE INTO collection_items (collection_id, message_id, sort_order)
+           SELECT ?, id, ? FROM messages WHERE id = ? AND conversation_id = ?`,
+          [colId, sortOrder++, msgId, conversationId]
         );
       } catch {
         // Skip duplicates
@@ -89,6 +93,8 @@ export async function DELETE(
     }
 
     const { id, collectionId } = await params;
+    const denied = await denyConversation(session.user, id);
+    if (denied) return denied;
     const conversationId = parseInt(id);
     const colId = parseInt(collectionId);
 
