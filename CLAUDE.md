@@ -229,7 +229,7 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - MCP: parámetro `direccion_visual` en `generar_imagenes` y `generar_videos`; `look` en los nodos de `editar_canvas`.
 
 ## Conversaciones en teléfono
-- `MessageInput` bajo `md`: el texto parte en una línea (crece hasta 160 px) y las dos filas de botones se juntan en una con `contents` + `order`; un botón nuevo ahí va con su `max-md:order-*`. Lo que aparece al pasar el puntero necesita `[@media(hover:none)]:opacity-100`.
+- `MessageInput` bajo `md`: el texto parte en una línea (crece hasta 160 px) y las dos filas de botones se juntan en una con `contents` + `order`; un botón nuevo ahí va con su `max-md:order-*`. Lo que aparece al pasar el puntero necesita `[@media(hover:none)]:opacity-100` (o `:hidden` si es un botón que borra: invisible igual responde al toque).
 
 ## Canvas — controles
 - `components/canvas/canvas-toolbar.tsx`: `CanvasStatus` (arriba izquierda: guardado o quién edita, desactualizados), `CanvasToolbar` (arriba derecha: Imágenes, Videos, menú ⋯ con lo ocasional y "Ejecutar") y `CanvasDock` (abajo al centro: mover/seleccionar, nodos más usados, "Más" y Vincular). En solo lectura quedan Imágenes, Videos y mover/seleccionar.
