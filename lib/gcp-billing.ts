@@ -109,6 +109,12 @@ export async function syncGcpCosts(days = SYNC_DAYS): Promise<SyncResult> {
   }
 }
 
+/** Trae los costos si hoy (hora de Chile) todavía no se han traído bien; si no, null. */
+export async function syncGcpCostsIfPending(): Promise<SyncResult | null> {
+  const [done] = await pool.query<RowDataPacket[]>("SELECT 1 FROM gcp_sync_log WHERE sync_date = CURDATE() AND status = 'success' LIMIT 1");
+  return done.length ? null : syncGcpCosts();
+}
+
 async function logSync(startedAt: Date, records: number, totalCost: number, error?: string) {
   try {
     await pool.execute(

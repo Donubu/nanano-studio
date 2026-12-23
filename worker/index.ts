@@ -22,6 +22,7 @@ import { uploadToS3, generateFileName } from "@/lib/s3";
 import { calculateEstimatedCost } from "@/lib/cost-calculator";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { createLogger, classifyError } from "@/lib/logger";
+import { startGcpCosts } from "./gcp-costs";
 
 // ============================================
 // CONFIG
@@ -720,6 +721,8 @@ imagenWorker.on("error", (err) => {
   log.error("imagen_worker_error", { errorMessage: err.message });
 });
 
+const stopGcpCosts = startGcpCosts(log);
+
 log.info("worker_ready", { queues: ["stream", "imagen"] });
 
 // Graceful shutdown
@@ -727,6 +730,7 @@ process.on("SIGTERM", async () => {
   log.info("worker_shutdown", { signal: "SIGTERM" });
   await worker.close();
   await imagenWorker.close();
+  await stopGcpCosts();
   await pool.end();
   process.exit(0);
 });
@@ -735,6 +739,7 @@ process.on("SIGINT", async () => {
   log.info("worker_shutdown", { signal: "SIGINT" });
   await worker.close();
   await imagenWorker.close();
+  await stopGcpCosts();
   await pool.end();
   process.exit(0);
 });

@@ -7,7 +7,7 @@ import { PeriodPicker, periodQuery, type PeriodValue } from "@/components/dashbo
 import { load, send } from "@/components/dashboard/send";
 import { BrandButton, EmptyRow, FilterTabs, FormError, PageHeader, PageLoading } from "@/components/dashboard/ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { cn, formatDateLocal } from "@/lib/utils";
+import { cn, formatDateLocal, formatDateTimeLocal } from "@/lib/utils";
 import type { GoogleCosts } from "@/lib/gcp-billing";
 
 interface Costs extends GoogleCosts {
@@ -53,7 +53,7 @@ export default function GoogleCostsPage() {
   const rows = costs ? (group === "services" ? costs.services.map((s) => ({ ...s, service: null })) : costs.products) : [];
   const status = costs && [
     costs.until ? `Costos cargados hasta el ${formatDateLocal(costs.until)}` : "Todavía no hay costos cargados",
-    costs.lastSync && (costs.lastSync.ok ? `se trajeron el ${formatDateLocal(costs.lastSync.at)}` : `el último intento, el ${formatDateLocal(costs.lastSync.at)}, falló`),
+    costs.lastSync && (costs.lastSync.ok ? `se trajeron el ${formatDateTimeLocal(costs.lastSync.at)}` : `el último intento, el ${formatDateTimeLocal(costs.lastSync.at)}, falló`),
   ].filter(Boolean).join("; ");
 
   return (
@@ -93,7 +93,7 @@ export default function GoogleCostsPage() {
               <Figure label="Este mes" value={money(costs.thisMonth)} />
               <Figure label="Mes anterior" value={money(costs.lastMonth)} />
             </dl>
-            <p className="text-sm text-muted-foreground">{status}. Google demora cerca de un día en informar.</p>
+            <p className="text-sm text-muted-foreground">{status}. Se actualizan solos cada mañana, y Google demora cerca de un día en informar.</p>
           </div>
 
           <TimeChart
