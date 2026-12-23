@@ -3828,7 +3828,7 @@ export function ChatInterface() {
                                 size="icon"
                                 onClick={() => setRightSidebarOpen(!rightSidebarOpen)}
                                 className={cn(
-                                    "absolute top-2 right-2 z-20 h-8 w-8 bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm",
+                                    "absolute top-2 right-2 z-20 h-8 w-8 max-md:top-[15px] max-md:h-10 max-md:w-10 max-md:rounded-xl bg-background/80 backdrop-blur-sm border border-border/50 shadow-sm",
                                     rightSidebarOpen && "hidden"
                                 )}
                                 title="Abrir panel derecho"
@@ -4140,8 +4140,8 @@ export function ChatInterface() {
                             </div>
                         </div>
                     ) : (
-                        /* Messages Area */
-                        <div className="flex-1 overflow-y-auto p-4">
+                        /* Mensajes. En teléfono, espacio arriba para los botones de los paneles. */
+                        <div className="flex-1 overflow-y-auto p-4 max-md:px-3 max-md:pt-16">
                             {messages.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center h-full text-center">
                                     <div className="flex items-center gap-3 mb-3">
@@ -4172,7 +4172,7 @@ export function ChatInterface() {
                                             {msg.role === "model" && (
                                                 <div
                                                     title={msg.created_at ? formatDateTimeLocal(msg.created_at) : undefined}
-                                                    className={`w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center shrink-0 ${isIgnored ? "opacity-40" : ""}`}
+                                                    className={`w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center shrink-0 ${isIgnored ? "opacity-40" : ""} ${msg.isStreaming ? "" : "max-md:hidden"}`}
                                                 >
                                                     {msg.isStreaming ? (
                                                         <Loader2 className="h-4 w-4 text-primary animate-spin"/>
@@ -4184,7 +4184,7 @@ export function ChatInterface() {
                                                 </div>
                                             )}
                                             <div
-                                                className={`relative max-w-[80%] rounded-2xl px-4 py-3 ${
+                                                className={`relative max-w-[80%] max-md:min-w-0 max-md:max-w-full rounded-2xl px-4 py-3 max-md:px-3 ${
                                                     msg.role === "user"
                                                         ? "bg-accent text-foreground"
                                                         : "bg-card border border-border/50"
@@ -4206,7 +4206,7 @@ export function ChatInterface() {
                                                         className={`absolute -top-2 -right-2 p-1 rounded-full transition-all z-10 ${
                                                             msg.is_favorite
                                                                 ? "bg-yellow-500/20 text-yellow-400"
-                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-yellow-400"
+                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-yellow-400"
                                                         }`}
                                                         title={msg.is_favorite ? "Quitar de favoritos" : "Agregar a favoritos"}
                                                     >
@@ -4241,7 +4241,7 @@ export function ChatInterface() {
                                                         className={`absolute top-5 -right-2 p-1 rounded-full transition-all z-10 ${
                                                             selectedSeed === msg.generation_seed
                                                                 ? "bg-purple-500/20 text-purple-400"
-                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-purple-400"
+                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-purple-400"
                                                         }`}
                                                         title={selectedSeed === msg.generation_seed ? "Deseleccionar seed" : `Usar seed ${msg.generation_seed} en proxima generacion`}
                                                     >
@@ -4272,7 +4272,7 @@ export function ChatInterface() {
                                                                 }
                                                             }
                                                         }}
-                                                        className={`absolute ${msg.generation_seed != null && msg.generation_seed !== 0 ? "top-12" : "top-5"} -right-2 p-1 rounded-full transition-all z-10 bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-blue-400`}
+                                                        className={`absolute ${msg.generation_seed != null && msg.generation_seed !== 0 ? "top-12" : "top-5"} -right-2 p-1 rounded-full transition-all z-10 bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-blue-400`}
                                                         title="Reusar prompt"
                                                     >
                                                         <RotateCcw className="h-4 w-4" />
@@ -4288,7 +4288,7 @@ export function ChatInterface() {
                                                         className={`absolute -top-2 -left-2 p-1.5 rounded-full transition-all z-20 ${
                                                             msg.ignore_in_context
                                                                 ? "bg-orange-500/20 text-orange-400 border border-orange-500/30"
-                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-orange-400 hover:border-orange-500/30"
+                                                                : "bg-card border border-border/50 text-muted-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-orange-400 hover:border-orange-500/30"
                                                         }`}
                                                         title={msg.ignore_in_context ? "Incluir en contexto" : "Ignorar en contexto (este mensaje y su respuesta)"}
                                                     >
@@ -4404,7 +4404,7 @@ export function ChatInterface() {
                                                 return (
                                                     <Avatar
                                                         title={tooltipParts.join('\n') || undefined}
-                                                        className="h-8 w-8 shrink-0"
+                                                        className="h-8 w-8 shrink-0 max-md:hidden"
                                                     >
                                                         <AvatarImage src={ownerImage || undefined}/>
                                                         <AvatarFallback className="bg-accent text-xs">

@@ -412,7 +412,7 @@ export function MessageContent({
             )}
             {/* Indicador de drag - solo para imágenes del modelo */}
             {!isUser && (
-              <div className="absolute top-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/60 rounded px-1.5 py-1 flex items-center gap-1">
+              <div className="absolute top-2 left-2 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity bg-black/60 rounded px-1.5 py-1 flex items-center gap-1">
                 <GripVertical className="h-3 w-3 text-white" />
                 <span className="text-[10px] text-white">Arrastrar</span>
               </div>
@@ -425,7 +425,7 @@ export function MessageContent({
                   "absolute bottom-2 left-2 p-1.5 rounded-full transition-all",
                   isImageSelected
                     ? "bg-primary text-primary-foreground"
-                    : "bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover:opacity-100"
+                    : "bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                 )}
                 title={isImageSelected ? "Quitar selección" : "Seleccionar imagen"}
               >
@@ -445,7 +445,7 @@ export function MessageContent({
             )}
             {/* Botones de acciones - solo para imágenes del modelo (no del usuario) */}
             {!isUser && (
-              <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                 {onViewImage && (
                   <button
                     onClick={onViewImage}
@@ -523,7 +523,7 @@ export function MessageContent({
                 "absolute bottom-2 left-2 p-1.5 rounded-full transition-all z-10",
                 isVideoSelected
                   ? "bg-cyan-600 text-white"
-                  : "bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover:opacity-100"
+                  : "bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
               )}
               title={isVideoSelected ? "Quitar selección" : "Seleccionar video como asset"}
             >
@@ -543,7 +543,7 @@ export function MessageContent({
           )}
           {/* Botón de zoom para video */}
           {!isUser && onViewVideo && (
-            <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
               <button
                 onClick={onViewVideo}
                 className="p-2 bg-black/60 hover:bg-black/80 rounded-lg"

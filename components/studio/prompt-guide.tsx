@@ -26,12 +26,16 @@ interface PromptGuideProps {
   onLookChange: (look: string[]) => void;
   hasReferences?: boolean;
   disabled?: boolean;
+  /** En teléfono, solo los íconos. */
+  compact?: boolean;
 }
 
 const pill =
   "inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-muted px-3.5 text-sm font-medium transition-colors hover:bg-foreground/15 disabled:cursor-not-allowed disabled:opacity-40";
 
-export function PromptGuide({ kind, projectId, prompt, onPromptChange, look, onLookChange, hasReferences, disabled }: PromptGuideProps) {
+export function PromptGuide({ kind, projectId, prompt, onPromptChange, look, onLookChange, hasReferences, disabled, compact }: PromptGuideProps) {
+  const text = compact ? "max-md:sr-only" : undefined;
+  const button = cn(pill, compact && "max-md:w-10 max-md:justify-center max-md:px-0");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,12 +72,12 @@ export function PromptGuide({ kind, projectId, prompt, onPromptChange, look, onL
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" onClick={() => setOpen(true)} disabled={disabled} className={pill}>
-        <SlidersHorizontal className="h-4 w-4" aria-hidden /> Dirección visual
+      <button type="button" onClick={() => setOpen(true)} disabled={disabled} title="Dirección visual" className={button}>
+        <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden /> <span className={text}>Dirección visual</span>
       </button>
-      <button type="button" onClick={enhance} disabled={disabled || busy || prompt.trim().length < 3} className={pill}>
+      <button type="button" onClick={enhance} disabled={disabled || busy || prompt.trim().length < 3} title="Mejorar prompt" className={button}>
         {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <WandSparkles className="h-4 w-4" aria-hidden />}
-        {busy ? "Mejorando…" : "Mejorar prompt"}
+        <span className={text}>{busy ? "Mejorando…" : "Mejorar prompt"}</span>
       </button>
       {improved && improved.after === prompt && (
         <button
@@ -82,9 +86,10 @@ export function PromptGuide({ kind, projectId, prompt, onPromptChange, look, onL
             onPromptChange(improved.before);
             setImproved(null);
           }}
-          className={cn(pill, "bg-transparent text-muted-foreground hover:text-foreground")}
+          title="Volver a mi texto"
+          className={cn(button, "bg-transparent text-muted-foreground hover:text-foreground")}
         >
-          <Undo2 className="h-4 w-4" aria-hidden /> Volver a mi texto
+          <Undo2 className="h-4 w-4 shrink-0" aria-hidden /> <span className={text}>Volver a mi texto</span>
         </button>
       )}
       {error && <p role="status" className="w-full text-sm text-muted-foreground">{error}</p>}

@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo, useImperativeHandle, forwardRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Send, Paperclip, X, Loader2, FileText, Music, Image as ImageIcon, Film } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, isPhone } from "@/lib/utils";
 import { composePrompt, splitPrompt, type LookKind } from "@/lib/look";
 import { LookChips, PromptGuide } from "@/components/studio/prompt-guide";
 
@@ -137,11 +137,15 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
   const [isProcessing, setIsProcessing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // En teléfono parte en una línea y crece al escribir, para dejar ver los resultados.
+  const phone = isPhone();
   const adjustTextareaHeight = () => {
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, minimal ? 200 : 300)}px`;
+    // scrollHeight no incluye el borde: sin sumarlo aparece la barra de desplazamiento.
+    const border = ta.offsetHeight - ta.clientHeight;
+    ta.style.height = `${Math.min(ta.scrollHeight + border, phone ? 160 : minimal ? 200 : 300)}px`;
   };
   const mentionListRef = useRef<HTMLDivElement>(null);
 
@@ -609,7 +613,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
         )}
 
         {/* Overlay con nombre y botón eliminar */}
-        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center p-1">
+        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-black/30 transition-opacity flex flex-col items-center justify-center p-1">
           <button
             onClick={() => removeFile(index)}
             className="p-1 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors"
@@ -630,7 +634,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
   return (
     <div
       className={cn(
-        "bg-white dark:bg-[#111] rounded-2xl  border p-4 transition-colors",
+        "bg-white dark:bg-[#111] rounded-2xl border p-4 max-md:p-3 transition-colors",
         isDragging && "bg-primary/5 border-primary/50",
         classNameProp
       )}
@@ -680,7 +684,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
                     {img.assetLabel || "Del chat"}
                   </div>
                   {/* Overlay con botón eliminar */}
-                  <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:bg-black/30 transition-opacity flex items-center justify-center">
                     <button
                       onClick={() => onRemovePreselectedImage?.(img.url)}
                       className="p-1 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors"
@@ -724,8 +728,10 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
           </div>
         )}
 
-        {/* Input y botones */}
-        <div className="flex gap-2 items-end">
+        {/* Texto y botones. En teléfono: el texto a todo el ancho y debajo los botones
+            de ambas filas juntos (`contents` + `order`). */}
+        <div className="space-y-3 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-2 max-md:space-y-0">
+        <div className="flex gap-2 items-end max-md:contents">
           {/* Botón de adjuntar archivo */}
           {supportsFiles && (
             <>
@@ -756,7 +762,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
           )}
 
           {/* Textarea with @ mention popup */}
-          <div className="flex-1 relative">
+          <div className="flex-1 relative max-md:order-first max-md:basis-full">
             <textarea
               ref={textareaRef}
               value={message}
@@ -768,19 +774,20 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
                 : placeholder
               }
               disabled={disabled}
-              rows={minimal ? 2 : 3}
+              rows={phone ? 1 : minimal ? 2 : 3}
               className={cn(
-                "w-full text-sm resize-none",
+                // 16 px en teléfono: con menos, iOS acerca la página al escribir.
+                "block w-full text-base md:text-sm resize-none",
                 minimal
                   ? "bg-transparent border-none px-3 py-1.5 focus:outline-none focus:ring-0"
                   : "bg-card border border-border/50 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary/50",
                 "placeholder:text-muted-foreground",
-                minimal ? "min-h-[44px] max-h-[200px]" : "min-h-[132px] max-h-[300px]",
+                minimal ? "min-h-[44px] max-h-[200px]" : "min-h-[44px] md:min-h-[132px] max-h-[300px]",
                 disabled && "opacity-50 cursor-not-allowed"
               )}
               style={{
                 height: "auto",
-                minHeight: minimal ? "44px" : "132px",
+                minHeight: minimal || phone ? "44px" : "132px",
               }}
               onInput={adjustTextareaHeight}
               onBlur={() => {
@@ -838,10 +845,10 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
 
           {/* Sin contexto checkbox */}
           {showNoContextOption && (
-            <div className="flex items-center shrink-0">
+            <div className="flex items-center shrink-0 max-md:order-1">
               <label
                 className={cn(
-                  "flex items-center gap-1.5 text-xs cursor-pointer select-none px-2 py-1 rounded-md transition-colors",
+                  "flex items-center gap-1.5 text-xs cursor-pointer select-none px-2 py-1 max-md:min-h-10 rounded-md transition-colors",
                   noContext
                     ? "bg-orange-500/10 text-orange-400 border border-orange-500/30"
                     : "text-muted-foreground hover:text-foreground"
@@ -873,10 +880,11 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
 
         </div>
 
-        <div className="flex flex-wrap gap-2 justify-end">
+        <div className="flex flex-wrap gap-2 justify-end max-md:contents">
           {guide && (
-            <div className="mr-auto">
+            <div className="mr-auto min-w-0">
               <PromptGuide
+                compact
                 kind={guide.kind}
                 projectId={guide.projectId}
                 prompt={message}
@@ -894,7 +902,8 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
           <Button
             onClick={handleSend}
             disabled={disabled || exceedsTotalSize || (!message.trim() && attachedFiles.length === 0 && preselectedImages.length === 0)}
-            className="shrink-0 h-10"
+            aria-label="Enviar"
+            className={cn("shrink-0 h-10 max-md:order-2", (!guide || extraActions) && "max-md:ml-auto")}
           >
             {disabled ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -902,6 +911,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
               <Send className="h-4 w-4" />
             )}
           </Button>
+        </div>
         </div>
 
         {guide && <LookChips kind={guide.kind} look={look} onLookChange={setLook} />}

@@ -228,6 +228,9 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - `POST /api/prompts/enhance` (`PROMPT_ENHANCE_MODEL`, default `gemini-3.8-flash`): devuelve el texto, no guarda nada; exige que las menciones @ y lo entre comillas queden iguales. Costo y límite por hora en `prompt_ai_invocations` (`PROMPT_ENHANCE_HOURLY_CALLS_PER_USER`, default 60, 0 desactiva).
 - MCP: parámetro `direccion_visual` en `generar_imagenes` y `generar_videos`; `look` en los nodos de `editar_canvas`.
 
+## Conversaciones en teléfono
+- `MessageInput` bajo `md`: el texto parte en una línea (crece hasta 160 px) y las dos filas de botones se juntan en una con `contents` + `order`; un botón nuevo ahí va con su `max-md:order-*`. Lo que aparece al pasar el puntero necesita `[@media(hover:none)]:opacity-100`.
+
 ## Canvas — controles
 - `components/canvas/canvas-toolbar.tsx`: `CanvasStatus` (arriba izquierda: guardado o quién edita, desactualizados), `CanvasToolbar` (arriba derecha: Imágenes, Videos, menú ⋯ con lo ocasional y "Ejecutar") y `CanvasDock` (abajo al centro: mover/seleccionar, nodos más usados, "Más" y Vincular). En solo lectura quedan Imágenes, Videos y mover/seleccionar.
 - "Ejecutar" (`executeAll`): "Solo lo que falta" o "Generar todo de nuevo"; si un nodo falla, lo que depende de él no se genera. "Ejecutar flujo" sobre cada raíz corre solo ese flujo.

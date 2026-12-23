@@ -123,7 +123,7 @@ export function ConversationTabs({
                   {isActive && !tab.isGallery && !tab.isArchived && !tab.isDraft && onTabRename && (
                     <button
                       onClick={(e) => startEditing(tab, e)}
-                      className="p-0.5 rounded hover:bg-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                      className="p-0.5 rounded hover:bg-muted opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0"
                     >
                       <Pencil className="h-2.5 w-2.5 text-muted-foreground" />
                     </button>
@@ -136,7 +136,7 @@ export function ConversationTabs({
                   if (!disabled) onTabClose(tab.id);
                 }}
                 className={cn(
-                  "p-0.5 rounded hover:bg-red-500/20 opacity-0 group-hover:opacity-100 transition-opacity shrink-0",
+                  "p-0.5 rounded hover:bg-red-500/20 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0",
                   isActive && "opacity-100"
                 )}
                 disabled={disabled}
