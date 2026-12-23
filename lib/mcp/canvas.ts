@@ -14,9 +14,11 @@ import type { CanvasGenerationConfig } from "@/components/canvas/canvas-workspac
 import { buildAssistPlan, type AssistModels, type AssistOp } from "@/lib/canvas-ai/assist-plan";
 import { resolveLinks } from "@/lib/canvas-links";
 import { broadcastCanvasEvent } from "@/lib/canvas-socket";
+import { claimCanvas, editorState } from "@/lib/collaboration/editor-lock";
 import { AppError, type AppClient } from "./app-client";
 import { toDataUrl } from "./images";
 import { canvasIsRunning, runPool, startManagedJob, type JobItem } from "./jobs";
+import type { McpUser } from "./oauth";
 import type { ProjectModels } from "./models";
 
 const LEVEL_CONCURRENCY = 3;
@@ -39,6 +41,33 @@ function withEstimatedSize<T extends Node>(n: T): T {
 
 export function loadCanvas(app: AppClient, conversationId: number): Promise<CanvasState> {
   return app.json<CanvasState>(`/api/conversations/${conversationId}/canvas`);
+}
+
+const busyMessage = (name: string, what: string) =>
+  `${name} está editando este canvas y solo puede editar una persona a la vez. No se ${what} nada. Se podrá cuando esa persona termine y cierre el canvas; mientras tanto puedes verlo con ver_canvas.`;
+
+/** Quién edita el canvas en este momento, si es otra persona. */
+export function otherEditor(user: McpUser, conversationId: number): string | null {
+  const { editorUserId, editorName } = editorState(conversationId);
+  return editorUserId !== null && editorUserId !== user.id ? editorName : null;
+}
+
+/** Toma el turno para editar (lib/collaboration/editor-lock.ts) o falla diciendo quién lo tiene. Devuelve cómo soltarlo. */
+function takeTurn(user: McpUser, conversationId: number, what: string): () => void {
+  const turn = claimCanvas(conversationId, { userId: user.id, name: user.name || user.email }, ({ editorUserId, editorName }) =>
+    broadcastCanvasEvent(conversationId, "editor:update", { editorUserId, editorName }));
+  if (!turn.ok) throw new AppError(busyMessage(turn.editorName, what));
+  return turn.release;
+}
+
+/** Hace un cambio en el canvas con el turno tomado de principio a fin. */
+export async function withCanvasTurn<T>(user: McpUser, conversationId: number, change: () => Promise<T>): Promise<T> {
+  const release = takeTurn(user, conversationId, "cambió");
+  try {
+    return await change();
+  } finally {
+    release();
+  }
 }
 
 /** Escribe en el canvas por las rutas de siempre y lo muestra en vivo. */
@@ -253,7 +282,18 @@ export function selectNodesToRun(nodes: Pick<Node, "id" | "type" | "data">[], ed
   return levels.map((level) => level.filter((id) => selected.has(id))).filter((level) => level.length > 0);
 }
 
+/** El turno se conserva hasta que termina de generar, no solo hasta que responde la herramienta. */
 export async function runCanvas(app: AppClient, conversationId: number, models: ProjectModels, mode: RunMode, ids: string[]): Promise<{ jobId: string; count: number }> {
+  const release = takeTurn(app.user, conversationId, "generó");
+  try {
+    return await startCanvasRun(app, conversationId, models, mode, ids, release);
+  } catch (err) {
+    release();
+    throw err;
+  }
+}
+
+async function startCanvasRun(app: AppClient, conversationId: number, models: ProjectModels, mode: RunMode, ids: string[], release: () => void): Promise<{ jobId: string; count: number }> {
   if (await canvasIsRunning(conversationId)) throw new AppError("Este canvas ya se está ejecutando. Espera a que termine (ver_trabajo).");
   const canvas = await loadCanvas(app, conversationId);
   const byId = new Map(canvas.nodes.map((n) => [n.id, n]));
@@ -290,35 +330,39 @@ export async function runCanvas(app: AppClient, conversationId: number, models: 
     kind: "canvas",
     items,
     run: async (save) => {
-      const live = canvas.nodes;
-      await refreshLinked(app, conversationId, live, writer);
-      // Lo que se va a regenerar deja de contar como listo: si algo aguas
-      // arriba falla, lo que depende de eso no corre con el resultado viejo.
-      for (const n of live) if (itemOf.has(n.id)) n.data = { ...n.data, status: "idle" };
-      const runId = `mcp-${Date.now()}`;
-      for (const level of levels) {
-        await runPool(level.length, LEVEL_CONCURRENCY, async (i) => {
-          const nodeId = level[i];
-          const item = itemOf.get(nodeId)!;
-          item.status = "running";
-          await runCanvasNode({
-            conversationId,
-            nodeId,
-            liveNodes: live,
-            edges,
-            rawEdges,
-            generationConfig,
-            runId,
-            io,
-            onNodeUpdate: (id, updates) => {
-              writer.emitData(id, updates as Record<string, unknown>);
-              const u = updates as { status?: string; errorMessage?: string; outputUrl?: string; outputText?: string; outputMessageId?: number };
-              if (u.status === "completed") Object.assign(item, { status: "completed", url: u.outputUrl, text: u.outputText, message_id: u.outputMessageId });
-              else if (u.status === "error") Object.assign(item, { status: "error", error: u.errorMessage });
-            },
+      try {
+        const live = canvas.nodes;
+        await refreshLinked(app, conversationId, live, writer);
+        // Lo que se va a regenerar deja de contar como listo: si algo aguas
+        // arriba falla, lo que depende de eso no corre con el resultado viejo.
+        for (const n of live) if (itemOf.has(n.id)) n.data = { ...n.data, status: "idle" };
+        const runId = `mcp-${Date.now()}`;
+        for (const level of levels) {
+          await runPool(level.length, LEVEL_CONCURRENCY, async (i) => {
+            const nodeId = level[i];
+            const item = itemOf.get(nodeId)!;
+            item.status = "running";
+            await runCanvasNode({
+              conversationId,
+              nodeId,
+              liveNodes: live,
+              edges,
+              rawEdges,
+              generationConfig,
+              runId,
+              io,
+              onNodeUpdate: (id, updates) => {
+                writer.emitData(id, updates as Record<string, unknown>);
+                const u = updates as { status?: string; errorMessage?: string; outputUrl?: string; outputText?: string; outputMessageId?: number };
+                if (u.status === "completed") Object.assign(item, { status: "completed", url: u.outputUrl, text: u.outputText, message_id: u.outputMessageId });
+                else if (u.status === "error") Object.assign(item, { status: "error", error: u.errorMessage });
+              },
+            });
+            await save();
           });
-          await save();
-        });
+        }
+      } finally {
+        release();
       }
     },
   });

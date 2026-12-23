@@ -20,6 +20,7 @@ export interface UseCollaborationReturn {
   // mi propio id, y el derivado `canEdit`. El resto entra en solo-ver.
   myUserId: number;
   editorUserId: number | null;
+  editorName: string | null;
   canEdit: boolean;
   emitCursorMove: (x: number, y: number) => void;
   emitNodeSelect: (nodeId: string | null) => void;
@@ -49,6 +50,7 @@ export function useCollaboration({
   const myUserIdRef = useRef<number>(0);
   const [myUserId, setMyUserId] = useState(0);
   const [editorUserId, setEditorUserId] = useState<number | null>(null);
+  const [editorName, setEditorName] = useState<string | null>(null);
   const [myColor, setMyColor] = useState("");
   const lastCursorEmitRef = useRef(0);
   const onRemoteChangeRef = useRef<((event: string, data: Record<string, unknown>) => void) | null>(null);
@@ -94,13 +96,15 @@ export function useCollaboration({
     // Presence events. Fail-open: si el server no manda editorUserId (versión
     // sin lock o desincronización en deploy), lo tratamos como null → editable,
     // nunca como "hay un editor que no soy yo".
-    socket.on("presence:update", ({ users, editorUserId }) => {
+    socket.on("presence:update", ({ users, editorUserId, editorName }) => {
+      setEditorName(editorName ?? null);
       setRemoteUsers(users.filter((u) => u.userId !== myUserIdRef.current));
       setEditorUserId(editorUserId ?? null);
     });
 
     // Editor lock changes (assignment / handoff on disconnect)
-    socket.on("editor:update", ({ editorUserId }) => {
+    socket.on("editor:update", ({ editorUserId, editorName }) => {
+      setEditorName(editorName ?? null);
       setEditorUserId(editorUserId ?? null);
     });
 
@@ -259,6 +263,7 @@ export function useCollaboration({
     myColor,
     myUserId,
     editorUserId,
+    editorName,
     canEdit,
     emitCursorMove,
     emitNodeSelect,

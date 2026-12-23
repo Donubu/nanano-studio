@@ -8,31 +8,33 @@ ejecutan, no guardan). Si el editor se desconecta, el lock se **traspasa** al
 siguiente usuario más antiguo que siga presente; si la sala queda vacía, lo toma
 el próximo que llegue.
 
-## ⚠️ OJO: el servidor de colaboración está DUPLICADO
-Hay **dos** implementaciones del socket server `/canvas`, y hay que mantenerlas
-en sync (cualquier cambio de lógica va en las dos):
+Una persona con el canvas en dos pestañas conserva el turno hasta cerrar la última.
 
-- **`server.custom.ts`** (inline) → la que corre en **DEV** (`npm run dev` =
-  `tsx server.custom.ts`).
-- **`lib/collaboration/collab-server.ts`** (se compila a `dist/collab-server.js`
-  con `npm run build:collab`) → la que carga **PROD** vía
-  `scripts/server-wrapper.js` (`initCollabServer`).
+## Claude (MCP) respeta el mismo turno
+- `editar_canvas` y `ejecutar_canvas` toman el turno del usuario conectado antes
+  de escribir (`withCanvasTurn` y `runCanvas` en `lib/mcp/canvas.ts`). Si otra
+  persona está editando, no cambian ni generan nada y dicen quién es. No hay
+  excepción para administradores. `archivar_conversacion` tampoco archiva un
+  canvas que otra persona está editando, y `ver_canvas` avisa con `solo_lectura`.
+- Si quien edita es el mismo usuario, su canvas abierto no lo bloquea.
+- Mientras Claude edita o genera (hasta que termina el trabajo) y durante
+  `HOLD_LINGER_MS` (1 minuto) después, los demás ven "Solo lectura · Edita X
+  (desde Claude)". Luego el turno pasa a quien esté en la sala.
 
-Si editas solo una, dev y prod divergen. El bug clásico: agregar el editor-lock
-en `collab-server.ts` pero no en `server.custom.ts` → en dev el server nunca
-manda `editorUserId`, el cliente lo recibe `undefined` y **todos quedan en
-solo-lectura**. (Por eso el cliente hace fail-open: `editorUserId ?? null`.)
+## Dónde vive
+`lib/collaboration/editor-lock.ts` (con tests) es el ÚNICO lugar que decide quién
+edita. Guarda las salas en `globalThis` porque el servidor de colaboración y las
+rutas de Next cargan copias distintas del módulo en el mismo proceso.
 
-## Cómo está implementado (cliente + servidor de presencia)
-La autoridad vive en el **servidor de colaboración** (`/canvas`, Socket.IO),
-en las DOS implementaciones de arriba:
+Los eventos del socket `/canvas` siguen en **dos** archivos que hay que mantener
+iguales: `server.custom.ts` (desarrollo; un cambio exige reiniciarlo) y
+`lib/collaboration/collab-server.ts` (producción, `npm run build:collab`). El
+cliente trata un `editorUserId` ausente como "sin editor".
 
-- `lib/collaboration/collab-server.ts` (y su gemelo inline `server.custom.ts`)
-  - `roomEditor: Map<room, userId>` — el editor de cada sala.
-  - `ensureEditor()` asigna el lock al primer presente (el `Map` de presencia
-    preserva orden de inserción).
-  - `releaseEditorIfHolder()` lo traspasa en `disconnect` / cambio de sala.
-  - Emite `editor:update` al cambiar y manda `editorUserId` en `presence:update`.
+## Cómo está implementado
+- `editor-lock.ts`: `joinCanvas`, `leaveCanvas`, `claimCanvas`, `editorState`.
+- Los servidores emiten `editor:update` al cambiar y mandan `editorUserId` y
+  `editorName` en `presence:update`.
 - `lib/collaboration/types.ts` — eventos `editor:update` + `editorUserId`.
 - `components/canvas/hooks/use-collaboration.ts` — deriva `canEdit = editorUserId
   == null || editorUserId === myUserId` y lo expone.
@@ -52,26 +54,17 @@ están en la misma instancia, así que el orden de llegada y el lock son
 consistentes. En un switch de deploy la sala se reforma en el nuevo slot y el
 editor se reasigna al primer reconectado.
 
-Además, el gating es **solo de cliente**: los endpoints REST de escritura del
-canvas NO verifican quién eres. Un cliente modificado podría escribir igual.
+En el navegador el control es **solo de cliente**: los endpoints REST de escritura
+del canvas NO verifican quién tiene el turno (el MCP sí lo hace, antes de llamarlos). Un cliente modificado podría escribir igual.
 
 ## TODO futuro — enforcement server-side (NO implementado)
 Decisión explícita: dejarlo documentado, no hacerlo ahora. Cuando se quiera un
 lock robusto:
 
-1. En `collab-server.ts`, espejar el editor actual en Redis al asignarlo/
-   traspasarlo: `SET canvas:editor:<conversationId> <userId>` (y `DEL` al quedar
-   la sala vacía). Reusar `lib/redis.ts`.
-2. En los endpoints de mutación del canvas, rechazar (HTTP 403) si el usuario de
-   la sesión no es el editor:
-   - `app/api/conversations/[id]/canvas/route.ts` (PUT)
-   - `app/api/conversations/[id]/canvas/nodes/route.ts` (POST/PATCH/DELETE)
-   - `app/api/conversations/[id]/canvas/edges/route.ts` (POST/DELETE)
-   - Leer `canvas:editor:<id>` de Redis; si no hay key (Redis no configurado en
-     dev), caer a permitir (gating solo de cliente, como hoy).
-3. Considerar un TTL/heartbeat para el lock en Redis por si una instancia muere
-   sin liberar (el `disconnect` no llega). El editor cliente puede refrescar el
-   TTL mientras esté presente.
+En los endpoints de mutación (`canvas/route.ts` PUT, `canvas/nodes`,
+`canvas/edges`, `canvas/from-template`), rechazar con 403 si `editorState` dice
+que edita otra persona. Corren en el mismo proceso, así que no hace falta Redis
+mientras haya un solo contenedor `web`.
 
 ## Relacionado
 - Cambio gemelo de la misma tanda: se quitó el "Run All" global del toolbar y

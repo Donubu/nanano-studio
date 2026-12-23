@@ -548,12 +548,12 @@ function CanvasWorkspaceInner({ conversationId, projectId, generationConfig = EM
   // Lock de edición: solo el primer usuario presente edita; el resto, solo-ver.
   const canEdit = collab.canEdit;
   // Nombre del editor actual (para el badge de solo-lectura). Solo relevante
-  // cuando NO soy el editor, así que el editor vive en remoteUsers.
+  // cuando NO soy el editor. Si edita desde Claude no está en remoteUsers.
   const editorName = useMemo(() => {
     if (collab.editorUserId == null) return null;
     if (collab.editorUserId === collab.myUserId) return "tú";
-    return collab.remoteUsers.find((u) => u.userId === collab.editorUserId)?.name ?? null;
-  }, [collab.editorUserId, collab.myUserId, collab.remoteUsers]);
+    return collab.remoteUsers.find((u) => u.userId === collab.editorUserId)?.name ?? collab.editorName;
+  }, [collab.editorUserId, collab.editorName, collab.myUserId, collab.remoteUsers]);
 
   // Persistencia granular: cada acción del usuario (add, move-stop, update,
   // delete, connect, disconnect) se persiste inmediatamente vía endpoints

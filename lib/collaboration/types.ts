@@ -34,11 +34,12 @@ export interface ClientToServerEvents {
 export interface ServerToClientEvents {
   "auth:success": (data: { userId: number; color: string }) => void;
   // `editorUserId`: el usuario que tiene el lock de edición de la sala (el
-  // primero presente). null = sala sin editor (libre para el próximo que llegue).
-  "presence:update": (data: { users: CollabUser[]; editorUserId: number | null }) => void;
+  // primero presente, o quien edita desde Claude). null = sala sin editor.
+  // `editorName` sirve cuando esa persona no está en la sala.
+  "presence:update": (data: { users: CollabUser[]; editorUserId: number | null; editorName?: string | null }) => void;
   // Se emite cuando cambia el editor (al asignarse o al traspasarse en un
   // disconnect). Todos los clientes recalculan su `canEdit` con esto.
-  "editor:update": (data: { editorUserId: number | null }) => void;
+  "editor:update": (data: { editorUserId: number | null; editorName?: string | null }) => void;
   "user:joined": (data: { user: CollabUser }) => void;
   "user:left": (data: { userId: number }) => void;
   "cursor:update": (data: { userId: number; x: number; y: number }) => void;

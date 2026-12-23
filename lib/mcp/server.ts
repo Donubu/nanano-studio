@@ -19,7 +19,7 @@ import {
   type ConversationRef, type ConversationType,
 } from "./access";
 import { AppClient, AppError } from "./app-client";
-import { editCanvas, loadCanvas, runCanvas, type CanvasOp } from "./canvas";
+import { editCanvas, loadCanvas, otherEditor, runCanvas, withCanvasTurn, type CanvasOp } from "./canvas";
 import { generateAudio, generateImage, generateMusic, generateText, generateVideo, planVideoSettings, type VideoRequest } from "./generate";
 import { importReference, measureAspect, previewImage, recentUploads, referenceSettings } from "./images";
 import { IMAGE_ASPECTS, IMAGE_SIZES, baseReference, inheritCanvasOps, inheritVideo, loadPrevious, parseJson, staticImageUrls, videoAspectFor } from "./inherit";
@@ -51,6 +51,7 @@ Cómo trabajar:
 - Encontrar algo ya hecho ("la foto del faro que hizo Martín en noviembre", "mis favoritos de Lipigas") → buscar_generaciones, no recorras conversaciones una por una. Busca por las palabras del prompt: si no aparece, prueba con menos palabras o sinónimos.
 - Favoritos, etiquetas y colecciones → organizar_resultados. "Más resolución", "en 4K" o "cámara lenta" de algo ya hecho, sin cambiar su contenido → mejorar_resolucion (no lo generes de nuevo).
 - Entregar: link para ver una conversación sin cuenta → compartir_conversacion, solo si el usuario lo pide; todo lo de un canvas en un ZIP → descargar_canvas.
+- Un canvas lo edita una persona a la vez. Si una herramienta dice que otra persona lo está editando, cuéntaselo al usuario y espera su indicación: no insistas, no copies el canvas ni lo hagas por el navegador.
 - Cambiar el título o las instrucciones de una conversación → editar_conversacion. Archivarla → archivar_conversacion (las propias; un administrador, cualquiera).
 - Proyectos y clientes no se pueden borrar desde acá, ni siquiera un administrador: si lo piden, dilo y deriva a Administración en la app. No lo hagas por el navegador.
 - Ubica el proyecto con listar_proyectos y mira sus modelos con ver_proyecto. No inventes proyectos ni modelos.
@@ -317,6 +318,8 @@ export function createMcpServer(user: McpUser): McpServer {
   }, guard(async ({ conversacion_id }) => {
     const c = await getConversation(user, conversacion_id);
     if (!user.isAdmin && c.user_id !== user.id) throw new AppError(`La conversación ${c.id} es de otra persona: solo puede archivarla quien la creó o un administrador.`);
+    const editor = c.generation_type === "canvas" ? otherEditor(user, c.id) : null;
+    if (editor) throw new AppError(`${editor} está editando este canvas ahora. Archívalo cuando lo cierre.`);
     await app.json(`/api/conversations/${c.id}`, { method: "DELETE" });
     return ok({ archivada: { id: c.id, titulo: c.title, proyecto: c.project_title }, aviso: "Se recupera en la app: proyecto → Archivados." });
   }));
@@ -744,12 +747,17 @@ export function createMcpServer(user: McpUser): McpServer {
   }, guard(async ({ conversacion_id }) => {
     const c = await getConversation(user, conversacion_id);
     requireType(c, ["canvas"], "esto");
-    return ok({ ...describeConversation(c, open), ...describeCanvas(await loadCanvas(app, c.id)) });
+    const editor = otherEditor(user, c.id);
+    return ok({
+      ...describeConversation(c, open),
+      ...(editor ? { solo_lectura: `${editor} lo está editando: por ahora no se puede cambiar ni ejecutar.` } : {}),
+      ...describeCanvas(await loadCanvas(app, c.id)),
+    });
   }));
 
   server.registerTool("editar_canvas", {
     title: "Editar canvas",
-    description: "Crea, ajusta (prompt, modelo, proporción…), conecta o borra nodos de un canvas; no genera nada. El usuario ve los cambios en vivo si lo tiene abierto: no hace falta el navegador. Los nodos nuevos llevan un ref tuyo para conectarlos en la misma llamada, y se ubican solos. Lee antes guia_canvas (y ver_canvas si ya tiene nodos). Borra nodos solo si el usuario lo pide.",
+    description: "Crea, ajusta (prompt, modelo, proporción…), conecta o borra nodos de un canvas; no genera nada. El usuario ve los cambios en vivo si lo tiene abierto: no hace falta el navegador. Si otra persona lo está editando no cambia nada y dice quién es. Los nodos nuevos llevan un ref tuyo para conectarlos en la misma llamada, y se ubican solos. Lee antes guia_canvas (y ver_canvas si ya tiene nodos). Borra nodos solo si el usuario lo pide.",
     inputSchema: {
       conversacion_id: conversationArg,
       ops: z.array(opSchema).min(1).max(MAX_OPS),
@@ -758,37 +766,39 @@ export function createMcpServer(user: McpUser): McpServer {
     annotations: { ...CREATE, destructiveHint: true },
   }, guard(async ({ conversacion_id, ops, reordenar }) => {
     const { conversation, models, catalog, notes } = await prepare(conversacion_id, ["canvas"], "esto");
-    const { nodes } = await loadCanvas(app, conversation.id);
-    const nodeTypes = new Map(nodes.map((n) => [n.id, n.type ?? ""]));
-    for (const op of ops) if (op.op === "add_node" && op.ref) nodeTypes.set(op.ref, op.node_type ?? "");
-    const resolved: CanvasOp[] = [];
-    for (const { model, image_urls, ...op } of ops) {
-      const next: CanvasOp = { ...op };
-      if (model) {
-        const nodeType = op.node_type ?? nodeTypes.get(op.node ?? "") ?? "";
-        const gen: GenType | null = /^(text|params-text|script)$/.test(nodeType) ? "text" : /image$/.test(nodeType) && !nodeType.startsWith("static") ? "image" : /video$/.test(nodeType) ? "video" : null;
-        if (!gen) throw new AppError(`Un nodo ${nodeType || op.node} no lleva modelo.`);
-        next.model_id = pickModel(models, gen, model, catalog, notes).id;
+    return withCanvasTurn(user, conversation.id, async () => {
+      const { nodes } = await loadCanvas(app, conversation.id);
+      const nodeTypes = new Map(nodes.map((n) => [n.id, n.type ?? ""]));
+      for (const op of ops) if (op.op === "add_node" && op.ref) nodeTypes.set(op.ref, op.node_type ?? "");
+      const resolved: CanvasOp[] = [];
+      for (const { model, image_urls, ...op } of ops) {
+        const next: CanvasOp = { ...op };
+        if (model) {
+          const nodeType = op.node_type ?? nodeTypes.get(op.node ?? "") ?? "";
+          const gen: GenType | null = /^(text|params-text|script)$/.test(nodeType) ? "text" : /image$/.test(nodeType) && !nodeType.startsWith("static") ? "image" : /video$/.test(nodeType) ? "video" : null;
+          if (!gen) throw new AppError(`Un nodo ${nodeType || op.node} no lleva modelo.`);
+          next.model_id = pickModel(models, gen, model, catalog, notes).id;
+        }
+        if (image_urls) next.image_urls = await importAll(image_urls);
+        resolved.push(next);
       }
-      if (image_urls) next.image_urls = await importAll(image_urls);
-      resolved.push(next);
-    }
-    const measured = new Map<string, string>();
-    await Promise.all(staticImageUrls(resolved, nodes).map(async (url) => {
-      const aspect = await measureAspect(url);
-      if (aspect) measured.set(url, aspect);
-    }));
-    const complete = inheritCanvasOps(resolved, nodes, measured, { image: models.image.models, video: models.video.models });
-    const r = await editCanvas(app, conversation.id, models, complete, reordenar);
-    return ok({
-      nodos_creados: r.added, nodos_editados: r.updated, nodos_borrados: r.removed, conexiones_creadas: r.connected, conexiones_quitadas: r.disconnected,
-      ids: r.refs, ...withNotes([...notes, ...r.warnings]), ...linkOf(conversation, open),
+      const measured = new Map<string, string>();
+      await Promise.all(staticImageUrls(resolved, nodes).map(async (url) => {
+        const aspect = await measureAspect(url);
+        if (aspect) measured.set(url, aspect);
+      }));
+      const complete = inheritCanvasOps(resolved, nodes, measured, { image: models.image.models, video: models.video.models });
+      const r = await editCanvas(app, conversation.id, models, complete, reordenar);
+      return ok({
+        nodos_creados: r.added, nodos_editados: r.updated, nodos_borrados: r.removed, conexiones_creadas: r.connected, conexiones_quitadas: r.disconnected,
+        ids: r.refs, ...withNotes([...notes, ...r.warnings]), ...linkOf(conversation, open),
+      });
     });
   }));
 
   server.registerTool("ejecutar_canvas", {
     title: "Ejecutar canvas",
-    description: "Genera los nodos de IA de un canvas en orden (la salida de cada uno alimenta al siguiente). Modos: pendientes (los que no tienen resultado), nodos (los que indiques, más lo que les falte antes) o todo (regenera todo, gasta de nuevo). Puede tardar minutos: sigue con ver_trabajo. Gasta créditos.",
+    description: "Genera los nodos de IA de un canvas en orden (la salida de cada uno alimenta al siguiente). Modos: pendientes (los que no tienen resultado), nodos (los que indiques, más lo que les falte antes) o todo (regenera todo, gasta de nuevo). Puede tardar minutos: sigue con ver_trabajo. No parte si otra persona está editando el canvas. Gasta créditos.",
     inputSchema: {
       conversacion_id: conversationArg,
       modo: z.enum(["pendientes", "nodos", "todo"]).default("pendientes"),

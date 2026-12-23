@@ -190,6 +190,7 @@ Production runs on Coolify from `docker-compose.coolify.yml` (see the file's hea
 - Herramientas en `lib/mcp/server.ts`; cubren todos los tipos de conversación. Generan llamando a las rutas de siempre por loopback (`app-client.ts`), como el usuario; los permisos por proyecto se verifican en `access.ts` porque varias rutas no lo hacen.
 - Buscar, favoritos/etiquetas/colecciones y Topaz: `lib/mcp/library.ts` y `lib/mcp/topaz.ts` (Topaz estima primero y gasta solo con `confirmar`).
 - Proyectos y clientes NO se borran por MCP, ni siendo administrador (`isForbiddenRequest` en `app-client.ts`). Solo se archivan conversaciones (`archivar_conversacion`): las propias, o cualquiera si es administrador.
+- Un canvas lo edita una persona a la vez, también desde Claude: toda escritura de canvas por MCP va dentro de `withCanvasTurn` (o de `runCanvas`). Quién edita lo decide solo `lib/collaboration/editor-lock.ts` (`docs/canvas-editor-lock.md`).
 - Uso de la agencia (piezas, tiempos, costos, rankings): `lib/mcp/usage.ts`, solo para administradores y usuarios con `can_view_usage` (migración 150).
 - Cada generación es un trabajo en `mcp_jobs` (migración 142), porque Claude corta una llamada a los 4 minutos. `messages.prompt_message_id` guarda el prompt de cada resultado cuando se generan varios en paralelo.
 - La ejecución de un nodo del canvas vive en `components/canvas/lib/execution-core.ts` (sin React): la usan el navegador (`use-canvas-execution.ts`) y el MCP (`lib/mcp/canvas.ts`). Un cambio ahí afecta a los dos.

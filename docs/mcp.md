@@ -10,6 +10,7 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 - **Generar**: `lib/mcp/app-client.ts` llama a las mismas rutas de la app por `127.0.0.1:$PORT`, así cuotas, costos e historial son los de siempre.
 - **Trabajos**: cada generación queda en `mcp_jobs` y sigue aunque Claude deje de esperar (Claude corta a los 4 minutos). `ver_trabajo` consulta el avance. Si el contenedor se reinicia a mitad, el trabajo queda como interrumpido.
 - **Canvas**: `lib/mcp/canvas.ts` usa el plan validado del asistente (`buildAssistPlan`) y el mismo núcleo de ejecución que el navegador (`components/canvas/lib/execution-core.ts`). Los canvas abiertos se actualizan en vivo.
+- **Un canvas lo edita una persona a la vez**: `editar_canvas` y `ejecutar_canvas` toman el turno del usuario y, si otra persona está editando, no hacen nada y dicen quién es. Ver `docs/canvas-editor-lock.md`.
 
 ## Herramientas
 

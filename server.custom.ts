@@ -7,6 +7,7 @@ import next from "next";
 import { loadEnvConfig } from "@next/env";
 import { Server as SocketIOServer } from "socket.io";
 import { getUserColor } from "./lib/collaboration/colors";
+import { joinCanvas, leaveCanvas, presentUsers } from "./lib/collaboration/editor-lock";
 
 const dev = process.env.NODE_ENV !== "production";
 // Load .env* files into process.env before reading PORT / HOSTNAME so
@@ -18,45 +19,6 @@ const port = parseInt(process.env.PORT || "3000", 10);
 
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
-
-// In-memory presence per room
-const roomPresence = new Map<string, Map<number, { userId: number; name: string; image: string | null; color: string }>>();
-
-// Editor lock por sala: solo el primer presente edita; el resto, solo-ver.
-// OJO: esta lógica está DUPLICADA en lib/collaboration/collab-server.ts (que
-// usa producción vía server-wrapper.js). Cualquier cambio acá hay que
-// espejarlo allá. Ver docs/canvas-editor-lock.md.
-const roomEditor = new Map<string, number>();
-
-function getEditor(room: string): number | null {
-  return roomEditor.get(room) ?? null;
-}
-
-// Resuelve el editor con auto-saneo: si el guardado ya no está presente
-// (desconexión perdida / ghost por reconexión), reasigna al primer presente,
-// así nadie queda atrapado viendo un editor fantasma.
-function ensureEditor(room: string): number | null {
-  const presence = roomPresence.get(room);
-  if (!presence || presence.size === 0) {
-    roomEditor.delete(room);
-    return null;
-  }
-  const current = roomEditor.get(room);
-  if (current !== undefined && presence.has(current)) return current;
-  const first = presence.keys().next().value!;
-  roomEditor.set(room, first);
-  return first;
-}
-
-// Si el que sale tenía el lock, lo traspasa al siguiente presente. Asume que
-// `leavingUserId` ya fue removido de la presencia. Devuelve true si cambió.
-function releaseEditorIfHolder(room: string, leavingUserId: number): boolean {
-  if (roomEditor.get(room) !== leavingUserId) return false;
-  roomEditor.delete(room);
-  const next = roomPresence.get(room)?.keys().next().value;
-  if (next !== undefined) roomEditor.set(room, next);
-  return true;
-}
 
 app.prepare().then(() => {
   const httpServer = createServer((req, res) => {
@@ -104,36 +66,33 @@ app.prepare().then(() => {
     console.log(`[Collab] User ${name} (${userId}) connected`);
     socket.emit("auth:success", { userId, color });
 
-    // Join room
-    socket.on("join", ({ conversationId }: { conversationId: number }) => {
-      if (socket.data.conversationId) {
-        const prevRoom = `canvas:${socket.data.conversationId}`;
-        socket.leave(prevRoom);
-        roomPresence.get(prevRoom)?.delete(userId);
-        socket.to(prevRoom).emit("user:left", { userId });
-        if (releaseEditorIfHolder(prevRoom, userId)) {
-          socket.to(prevRoom).emit("editor:update", { editorUserId: getEditor(prevRoom) });
-        }
-        if (roomPresence.get(prevRoom)?.size === 0) roomPresence.delete(prevRoom);
-      }
+    // Sale de su canvas; si tenía el turno para editar, pasa a quien sigue.
+    // Los eventos van espejados en lib/collaboration/collab-server.ts (producción).
+    const leaveCurrent = () => {
+      const current: number | undefined = socket.data.conversationId;
+      if (!current) return;
+      const room = `canvas:${current}`;
+      socket.data.conversationId = undefined;
+      socket.leave(room);
+      const { left, changed, editorUserId, editorName } = leaveCanvas(current, userId, socket.id);
+      if (left) socket.to(room).emit("user:left", { userId });
+      if (changed) socket.to(room).emit("editor:update", { editorUserId, editorName });
+    };
 
+    // Join room
+    socket.on("join", ({ conversationId: requested }: { conversationId: number }) => {
+      const conversationId = Number(requested);
+      leaveCurrent();
       const room = `canvas:${conversationId}`;
       socket.join(room);
       socket.data.conversationId = conversationId;
 
-      if (!roomPresence.has(room)) roomPresence.set(room, new Map());
-      roomPresence.get(room)!.set(userId, { userId, name, image, color });
-
-      // Resuelve el editor (auto-sanea si el guardado ya no está presente).
-      const prevEditor = getEditor(room);
-      const editorUserId = ensureEditor(room);
-
-      const users = Array.from(roomPresence.get(room)!.values());
-      socket.emit("presence:update", { users, editorUserId });
-      socket.to(room).emit("user:joined", { user: { userId, name, image, color } });
-      if (editorUserId !== prevEditor) {
-        socket.to(room).emit("editor:update", { editorUserId });
-      }
+      const user = { userId, name, image, color };
+      const { changed, editorUserId, editorName } = joinCanvas(conversationId, user, socket.id);
+      const users = presentUsers(conversationId);
+      socket.emit("presence:update", { users, editorUserId, editorName });
+      socket.to(room).emit("user:joined", { user });
+      if (changed) socket.to(room).emit("editor:update", { editorUserId, editorName });
 
       console.log(`[Collab] ${name} joined canvas:${conversationId} (${users.length} users, editor=${editorUserId})`);
     });
@@ -205,20 +164,9 @@ app.prepare().then(() => {
 
     // Disconnect
     socket.on("disconnect", () => {
-      if (socket.data.conversationId) {
-        const room = `canvas:${socket.data.conversationId}`;
-        roomPresence.get(room)?.delete(userId);
-        socket.to(room).emit("user:left", { userId });
-        // Si el que se va tenía el lock, traspasarlo al siguiente presente.
-        if (releaseEditorIfHolder(room, userId)) {
-          socket.to(room).emit("editor:update", { editorUserId: getEditor(room) });
-        }
-        if (roomPresence.get(room)?.size === 0) {
-          roomPresence.delete(room);
-          roomEditor.delete(room);
-        }
-        console.log(`[Collab] ${name} left canvas:${socket.data.conversationId}`);
-      }
+      const current = socket.data.conversationId;
+      leaveCurrent();
+      if (current) console.log(`[Collab] ${name} left canvas:${current}`);
     });
   });
 
