@@ -78,6 +78,7 @@ import {TTSComposer} from "./tts-composer";
 import {TopazStudio} from "./topaz-studio";
 import {TopazStudioVideo} from "./topaz-studio-video";
 import {AudioGenerationHistory, AudioRestoreData} from "./audio-generation-history";
+import {isRemoteGenerating} from "./remote-generating";
 import {AudioVoiceId, AudioOutputFormat, AudioSpeakerConfig, AudioGenerationStatus, AudioVoiceConfig} from "@/types/audio";
 import {type MusicGenerationSettings, type MusicGenerationStatus, DEFAULT_MUSIC_SETTINGS} from "@/types/music";
 import {useNavigation, generateSlug} from "@/contexts/navigation-context";
@@ -1219,7 +1220,11 @@ export function ChatInterface() {
                         return local && (local.status !== m.status || (local.status === "generating" && m.image_url));
                     });
 
-                    if (!hasNewMessages && !hasStatusChanges) return prev;
+                    // Un marcador que ya no está: la generación falló o la reemplazó su resultado.
+                    const serverIds = new Set(serverMessages.map(m => m.id));
+                    const markerGone = currentMessages.some(m => m.id > 0 && m.status === "generating" && !serverIds.has(m.id));
+
+                    if (!hasNewMessages && !hasStatusChanges && !markerGone) return prev;
 
                     // Merge: keep local temp messages (negative IDs) that are still streaming
                     const streamingTempMessages = currentMessages.filter(m => m.id < 0 && m.isStreaming);
@@ -1227,6 +1232,9 @@ export function ChatInterface() {
                         if (a.id < 0 && b.id < 0) return a.id - b.id;
                         if (a.id < 0) return 1;
                         if (b.id < 0) return -1;
+                        // Lo que se está generando va al final, después de su prompt.
+                        const pending = Number(a.status === "generating") - Number(b.status === "generating");
+                        if (pending !== 0) return pending;
                         return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
                     });
 
@@ -4056,7 +4064,7 @@ export function ChatInterface() {
                                 {(() => {
                                     const msgs = tabMessages[activeTabId] || [];
                                     const modelMsgs = msgs.filter(m => m.role === "model");
-                                    const musicFiles = modelMsgs.filter(m => m.music_url || m.isMusicGenerating);
+                                    const musicFiles = modelMsgs.filter(m => m.music_url || m.isMusicGenerating || isRemoteGenerating(m));
                                     const errorMsgs = modelMsgs.filter(m => m.content_type === "error");
                                     const fileCount = musicFiles.filter(m => m.music_url && !m.isMusicGenerating).length;
                                     const hasHistory = musicFiles.length > 0 || errorMsgs.length > 0;
@@ -4097,6 +4105,14 @@ export function ChatInterface() {
                                                 }
                                                 // Generating in progress — shown only in MusicSettings
                                                 if (msg.isMusicGenerating) return null;
+                                                // Empezada fuera de esta pestaña (Claude, otra persona)
+                                                if (isRemoteGenerating(msg)) {
+                                                    return (
+                                                        <div key={msg.id} className="flex items-center gap-3 rounded-lg border border-border/50 bg-card p-4 text-sm font-medium">
+                                                            <Loader2 className="h-5 w-5 animate-spin text-primary" /> Generando música...
+                                                        </div>
+                                                    );
+                                                }
                                                 if (!msg.music_url) return null;
                                                 return (
                                                     <MusicPlayer

@@ -363,7 +363,7 @@ export async function POST(
               }
             );
 
-            voiceConfig = { voiceId, engine: "chirp", ...(stylePrompt ? { stylePrompt } : {}) };
+            voiceConfig = { voiceId, engine: "chirp", speakingRate, locale, ...(stylePrompt ? { stylePrompt } : {}) };
 
             // Chirp returns encoded audio directly - no PCM conversion needed
             finalAudioBuffer = generatedAudio.data;

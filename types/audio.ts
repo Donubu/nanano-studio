@@ -236,6 +236,9 @@ export interface AudioVoiceConfig {
   voiceId: AudioVoiceId;
   speakerName?: string; // Para identificación en multi-speaker
   engine?: AudioTTSEngine;
+  // Solo Chirp.
+  speakingRate?: number;
+  locale?: string;
 }
 
 export interface AudioSpeaker {

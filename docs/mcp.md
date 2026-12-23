@@ -21,12 +21,21 @@ Permite usar Puerto Studio desde Claude (Desktop, claude.ai, Claude Code): crear
 | `editar_conversacion` | Título e instrucciones |
 | `enviar_mensaje` | Texto (chat con historial, o suelto en Estudio) |
 | `generar_imagenes` | Hasta 12 por llamada, cada una con su modelo, proporción, resolución y referencias |
-| `generar_videos` | Hasta 4 por llamada, con primer/último cuadro o referencias |
+| `generar_videos` | Hasta 4 por llamada, con primer/último cuadro, referencias o `basado_en` |
 | `generar_audio`, `generar_musica` | Voz (Gemini o Chirp) y música |
 | `ver_trabajo`, `ver_imagen` | Avance de una generación; mirar una imagen |
 | `guia_canvas`, `ver_canvas`, `editar_canvas`, `ejecutar_canvas` | Armar un canvas y generarlo |
 
-Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones. En `generar_imagenes`, sin modelo pedido se usa el de la imagen de referencia (`modelOfReferences`): así un ajuste no cambia de estilo ni de costo.
+Las referencias aceptan el id de un resultado o una URL https (se copia a nuestro bucket). Un modelo se pide por nombre; si fue reemplazado se usa el reemplazo y se avisa, y si no está habilitado en el proyecto se responde con las opciones. 
+
+### Qué se conserva al ajustar
+
+Lo pedido manda; lo que no se dice sale de la original, no de los valores por defecto (`lib/mcp/inherit.ts`, puro y con tests):
+
+- **Imagen con referencias:** modelo, proporción y resolución. Con varias, manda la primera generada en Puerto Studio; de una foto subida se toma su proporción real.
+- **Video desde una imagen:** la proporción, llevada a la más parecida que admita el modelo.
+- **`basado_en`** (videos, voz, música): todos los ajustes del resultado. En videos, también primer/último cuadro, referencias y resolución, que la ruta de video guarda en `messages.request_data` desde 2026-12-23 (en los anteriores se avisa).
+- **Canvas:** un nodo nuevo conectado a una imagen toma su proporción; si es de imagen, también resolución y modelo. No aplica si lleva un preset conectado.
 
 Claude no puede mandar al MCP una foto adjunta en su chat. Para eso está "Subir referencia" en el menú superior de la app (`components/studio/upload-reference.tsx`, dentro de un proyecto): queda en `project_uploads` y `que_estoy_viendo` la entrega en `ultimas_subidas`.
 
@@ -37,6 +46,10 @@ Donde se pide un proyecto o una conversación también se acepta su enlace de la
 ### Qué está viendo el usuario
 
 El navegador avisa a `POST /api/me/view` (`components/studio/view-presence.ts`) qué proyecto, conversación y nodos tiene abiertos cada pestaña: al cambiar, al volver a la ventana y cada minuto. Se guardan solo ids en Redis (`lib/mcp/view-state.ts`), vencen a los 5 minutos sin señal y se borran al cerrar la pestaña. Manda la pestaña que se usó último. Cada usuario solo lee lo suyo y el acceso se verifica al leer.
+
+### Lo que se está generando
+
+La pantalla abierta se entera por su sondeo de siempre (5 s) de los mensajes con `status = 'generating'`; Nano Banana no los crea, así que el MCP pone un marcador y lo borra al terminar (`generateImage`). Estudio muestra también los propios que no empezaron en esa pestaña (`remoteInProgress`), y audio y música usan `isRemoteGenerating`. El canvas avisa por socket.
 
 ### Navegador vs. MCP
 

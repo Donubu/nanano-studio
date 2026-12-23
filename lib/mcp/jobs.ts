@@ -15,6 +15,8 @@ export interface JobItem {
   label: string;
   status: "pending" | "running" | "completed" | "error";
   model?: string;
+  /** Formato con que se pidió, ej. "9:16 · 2K". */
+  settings?: string;
   node_id?: string;
   message_id?: number;
   url?: string;

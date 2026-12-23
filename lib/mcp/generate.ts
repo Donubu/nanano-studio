@@ -85,7 +85,6 @@ export async function generateImage(app: AppClient, conversationId: number, p: {
   resolution: string;
   negativePrompt?: string;
   references: string[];
-  studio: boolean;
 }): Promise<Partial<JobItem>> {
   const files = p.references.length ? { files: referenceFiles(p.references) } : {};
   if (!isNanoBananaModelId(p.model.model_id)) {
@@ -97,12 +96,10 @@ export async function generateImage(app: AppClient, conversationId: number, p: {
       ...files,
     });
   }
-  // Nano Banana no crea su propio marcador: en Estudio se pone uno para que la
-  // galería abierta muestre que se está generando.
+  // Nano Banana no crea su propio marcador: se pone uno para que la conversación
+  // abierta muestre que se está generando.
   const placeholderPath = `/api/conversations/${conversationId}/messages/placeholder`;
-  const placeholder = p.studio
-    ? await app.json<{ ids: number[] }>(placeholderPath, { method: "POST", body: { type: "image", count: 1, aspectRatio: p.aspectRatio, size: p.resolution } })
-    : null;
+  const placeholder = await app.json<{ ids: number[] }>(placeholderPath, { method: "POST", body: { type: "image", count: 1, aspectRatio: p.aspectRatio, size: p.resolution } });
   try {
     const result = await generateMessage(app, conversationId, "stream", {
       content: p.negativePrompt ? `${p.prompt}\n\nEvita: ${p.negativePrompt}` : p.prompt,
@@ -115,7 +112,7 @@ export async function generateImage(app: AppClient, conversationId: number, p: {
     if (!result.url) throw new Error(`El modelo respondió con texto en vez de una imagen${result.text ? `: ${result.text.slice(0, 300)}` : ""}`);
     return result;
   } finally {
-    if (placeholder) await app.json(placeholderPath, { method: "DELETE", body: { ids: placeholder.ids } }).catch(() => {});
+    await app.json(placeholderPath, { method: "DELETE", body: { ids: placeholder.ids } }).catch(() => {});
   }
 }
 

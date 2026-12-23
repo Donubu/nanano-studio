@@ -2,6 +2,7 @@
 
 import { Volume2, Clock, Loader2, Star, RotateCcw, Trash2 } from "lucide-react";
 import { AudioPlayer } from "./audio-player";
+import { isRemoteGenerating } from "./remote-generating";
 import { AudioVoiceConfig, AudioSpeakerConfig } from "@/types/audio";
 
 interface AudioMessage {
@@ -15,6 +16,7 @@ interface AudioMessage {
   is_favorite?: boolean;
   created_at: string;
   isAudioGenerating?: boolean;
+  status?: string;
   audioProgress?: { status: string; message: string };
 }
 
@@ -48,7 +50,7 @@ function parseVoiceConfig(config: AudioVoiceConfig | AudioSpeakerConfig | string
 export function AudioGenerationHistory({ messages, onRestore, onToggleFavorite, onArchive }: AudioGenerationHistoryProps) {
   // Filter messages that have audio or are generating audio, most recent first
   const audioMessages = messages
-    .filter((msg) => msg.role === "model" && (msg.audio_url || msg.isAudioGenerating))
+    .filter((msg) => msg.role === "model" && (msg.audio_url || msg.isAudioGenerating || isRemoteGenerating(msg)))
     .slice()
     .reverse();
 
@@ -103,7 +105,7 @@ function AudioHistoryItem({
   const isMultiSpeaker = voiceConfig !== null && "speakers" in voiceConfig;
 
   // If generating, show progress
-  if (message.isAudioGenerating) {
+  if (message.isAudioGenerating || isRemoteGenerating(message)) {
     return (
       <div className="p-4 bg-card rounded-lg border border-border/50">
         <div className="flex items-center gap-3">

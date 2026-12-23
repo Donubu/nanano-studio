@@ -92,7 +92,7 @@ export async function GET(
        FROM messages m
        LEFT JOIN users u ON m.user_id = u.id
        WHERE m.conversation_id = ?
-       ORDER BY m.created_at ASC`,
+       ORDER BY (m.status = 'generating') ASC, m.created_at ASC`,
       [id]
     );
 

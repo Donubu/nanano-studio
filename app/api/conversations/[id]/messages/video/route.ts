@@ -324,6 +324,13 @@ export async function POST(
 
           // Guardar mensaje del usuario (con quality_tier) - skip for parallel variation requests
           let userMessageId: number | null = null;
+          // Con qué se hizo, para poder rehacerlo igual (MCP, basado_en). Solo URLs.
+          const urlOnly = (image?: string | null) => (image?.startsWith("http") ? image : undefined);
+          const madeWith: { firstFrame?: string; lastFrame?: string; references: string[] } = {
+            firstFrame: urlOnly(videoInputs?.firstFrame || firstFrameImage),
+            lastFrame: urlOnly(videoInputs?.lastFrame || lastFrameImage),
+            references: [],
+          };
           if (!skip_user_message) {
             const [userMessageResult] = await pool.execute<ResultSetHeader>(
               `INSERT INTO messages (conversation_id, user_id, role, content_type, quality_tier, content)
@@ -354,19 +361,20 @@ export async function POST(
                   `INSERT INTO message_images (message_id, image_url, mime_type, file_size, sort_order) VALUES (?, ?, ?, ?, ?)`,
                   [userMessageId, imgUrl, mimeType, fileSize, sortOrder++]
                 );
+                return imgUrl;
               };
 
               // Frames
               const firstFrame = videoInputs?.firstFrame || firstFrameImage;
               const lastFrame = videoInputs?.lastFrame || lastFrameImage;
-              if (firstFrame) await saveRefImage(firstFrame);
-              if (lastFrame) await saveRefImage(lastFrame);
+              if (firstFrame) madeWith.firstFrame = await saveRefImage(firstFrame);
+              if (lastFrame) madeWith.lastFrame = await saveRefImage(lastFrame);
 
               // Reference images (VEO ingredients)
               const refImgs = referenceImages || videoInputs?.referenceImages;
               if (refImgs) {
                 for (const ref of refImgs) {
-                  if (ref.image) await saveRefImage(ref.image);
+                  if (ref.image) madeWith.references.push(await saveRefImage(ref.image));
                 }
               }
 
@@ -420,12 +428,13 @@ export async function POST(
 
           // Create placeholder message before generation starts
           const [placeholderResult] = await pool.execute<ResultSetHeader>(
-            `INSERT INTO messages (conversation_id, user_id, role, status, content_type, quality_tier, model_id, content, video_aspect_ratio, video_duration, video_has_audio)
-             VALUES (?, ?, 'model', 'generating', 'video', ?, ?, '', ?, ?, ?)`,
+            `INSERT INTO messages (conversation_id, user_id, role, status, content_type, quality_tier, model_id, content, video_aspect_ratio, video_duration, video_has_audio, request_data)
+             VALUES (?, ?, 'model', 'generating', 'video', ?, ?, '', ?, ?, ?, ?)`,
             [id, session.user.id, effectiveQualityTier, effectiveModelDbId,
              videoSettings?.aspectRatio || conversation.video_aspect_ratio || "16:9",
              videoSettings?.duration || conversation.video_duration || 8,
-             (videoSettings?.audioEnabled !== undefined ? videoSettings.audioEnabled : (conversation.video_audio_enabled ?? true)) ? 1 : 0]
+             (videoSettings?.audioEnabled !== undefined ? videoSettings.audioEnabled : (conversation.video_audio_enabled ?? true)) ? 1 : 0,
+             JSON.stringify({ resolution: videoSettings?.resolution, negativePrompt: videoSettings?.negativePrompt, ...madeWith })]
           );
           placeholderId = placeholderResult.insertId;
           sendEvent({ type: "placeholders", ids: [placeholderId] });

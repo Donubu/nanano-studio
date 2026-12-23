@@ -9,6 +9,7 @@ import { isOwnStorageUrl, uploadToS3 } from "@/lib/s3";
 import { fetchPublicImage } from "@/lib/production/brand-pieces";
 import { getConversation } from "./access";
 import { AppError } from "./app-client";
+import { IMAGE_ASPECTS, IMAGE_SIZES, nearestAspect, type ImageSettings } from "./inherit";
 import type { McpUser } from "./oauth";
 
 const MAX_OWN_BYTES = 40 * 1024 * 1024;
@@ -50,22 +51,43 @@ export async function importReference(user: McpUser, ref: string): Promise<strin
   }
 }
 
-/** Modelo que generó una referencia; null si es una foto subida o de internet. */
-export async function modelOfReference(user: McpUser, ref: string): Promise<number | null> {
+/** Proporción real de una imagen de nuestro bucket; undefined si no se puede leer. */
+export async function measureAspect(url: string): Promise<string | undefined> {
+  try {
+    // autoOrient: las fotos de teléfono vienen giradas por EXIF.
+    const { autoOrient } = await sharp((await downloadOwn(url)).buffer).metadata();
+    return nearestAspect(autoOrient.width / autoOrient.height, IMAGE_ASPECTS);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Con qué se hizo una referencia (`url`: la ya importada). De una foto subida o
+ * de internet solo se conoce su proporción.
+ */
+export async function referenceSettings(user: McpUser, ref: string, url: string): Promise<ImageSettings> {
   const value = ref.trim();
   const id = /^#?\d+$/.test(value) ? Number(value.replace("#", "")) : null;
   // Lo generado se guarda como …/generated/<conversación>_<…>.
-  const conversationId = id ? null : isOwnStorageUrl(value) ? Number(/\/generated\/(\d+)_/.exec(value)?.[1]) || null : null;
-  if (!id && !conversationId) return null;
-  const [rows] = await pool.execute<(RowDataPacket & { conversation_id: number; model_id: number | null })[]>(
-    `SELECT conversation_id, model_id FROM messages
-      WHERE ${id ? "id = ?" : "conversation_id = ? AND image_url = ?"} AND model_id IS NOT NULL AND deleted_at IS NULL ORDER BY id LIMIT 1`,
-    id ? [id] : [conversationId, value],
-  );
-  if (!rows[0]) return null;
-  // Sin acceso a la conversación no se dice con qué se hizo.
-  const visible = await getConversation(user, rows[0].conversation_id).then(() => true, () => false);
-  return visible ? rows[0].model_id : null;
+  const conversationId = id ? null : Number(/\/generated\/(\d+)_/.exec(url)?.[1]) || null;
+  if (id || conversationId) {
+    const [rows] = await pool.execute<(RowDataPacket & { conversation_id: number; model_id: number; image_aspect_ratio: string | null; image_size: string | null })[]>(
+      `SELECT conversation_id, model_id, image_aspect_ratio, image_size FROM messages
+        WHERE ${id ? "id = ?" : "conversation_id = ? AND image_url = ?"} AND model_id IS NOT NULL AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+      id ? [id] : [conversationId, url],
+    );
+    // Sin acceso a la conversación no se dice con qué se hizo.
+    if (rows[0] && await getConversation(user, rows[0].conversation_id).then(() => true, () => false)) {
+      const { model_id, image_aspect_ratio: aspect, image_size: size } = rows[0];
+      return {
+        model_id,
+        aspect: IMAGE_ASPECTS.find((a) => a === aspect) ?? await measureAspect(url),
+        resolution: IMAGE_SIZES.find((s) => s === size),
+      };
+    }
+  }
+  return { model_id: null, aspect: await measureAspect(url) };
 }
 
 const UPLOADS_HOURS = 24;

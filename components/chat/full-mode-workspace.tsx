@@ -559,6 +559,8 @@ export function FullModeWorkspace({
 
   // Track placeholder IDs so we can clean them up after generation
   const placeholderIdsRef = useRef<number[]>([]);
+  // Todos los marcadores que puso esta pestaña: ya se ven como progreso local.
+  const [ownPlaceholderIds, setOwnPlaceholderIds] = useState<ReadonlySet<number>>(() => new Set());
 
   // In-progress items from local messages (current user's generations)
   const localInProgress: InProgressItem[] = messages
@@ -577,11 +579,14 @@ export function FullModeWorkspace({
       };
     });
 
-  // In-progress items from DB (other users' generating placeholders via polling)
-  // Exclude own placeholders - the current user already sees local streaming placeholders
+  // En curso según la BD: de otras personas y las propias que no empezaron en
+  // esta pestaña (Claude por MCP, otra pestaña). Las de esta pestaña ya están en
+  // localInProgress: las imágenes se reconocen por su marcador; un video lo crea
+  // la ruta, así que se descuentan tantos propios como haya en curso acá.
+  let localVideos = localInProgress.filter(i => i.type === "video").length;
   const remoteInProgress: InProgressItem[] = generations
-    .filter(g => g.status === "generating")
-    .filter(g => g.user_id !== currentUserId)
+    .filter(g => g.status === "generating" && !ownPlaceholderIds.has(g.id))
+    .filter(g => g.user_id !== currentUserId || g.type !== "video" || localVideos-- <= 0)
     .map(g => {
       const ar = g.type === "video"
         ? (g.video_aspect_ratio || videoAspectRatio)
@@ -591,7 +596,9 @@ export function FullModeWorkspace({
       return {
         id: g.id,
         type: g.type,
-        status: `${g.user_name || "Alguien"} está generando...`,
+        status: g.user_id === currentUserId
+          ? `Generando ${g.type === "video" ? "video" : "imagen"}...`
+          : `${g.user_name || "Alguien"} está generando...`,
         ratio,
         userName: g.user_name,
         userImage: g.user_image,
@@ -1169,6 +1176,7 @@ export function FullModeWorkspace({
         if (res.ok) {
           const data = await res.json();
           placeholderIdsRef.current = data.ids || [];
+          setOwnPlaceholderIds(prev => new Set([...prev, ...placeholderIdsRef.current]));
         }
       } catch { /* ignore */ }
     }
