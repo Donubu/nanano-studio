@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface CollectionRow extends RowDataPacket {
@@ -26,6 +27,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
     const conversationId = parseInt(id);
     // Verify conversation access
     const [convRows] = await pool.execute<RowDataPacket[]>(

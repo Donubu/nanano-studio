@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { sendMessage, ChatMessage, isConfigured, Labels } from "@/lib/google-ai";
 
@@ -48,6 +49,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
 
     // Verificar que la conversación existe
     const [conversation] = await pool.execute<RowDataPacket[]>(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { READABLE_CONVERSATION_SQL } from "@/lib/project-access";
 import { pickCatalogModel } from "@/lib/model-catalog";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { z } from "zod";
@@ -44,7 +45,13 @@ export async function GET(request: NextRequest) {
 
     const whereClause = archived ? "c.deleted_at IS NOT NULL" : "c.deleted_at IS NULL";
     const projectFilter = projectId ? "AND c.project_id = ?" : "";
-    const params: (number | string)[] = projectId ? [projectId] : [];
+    // Fuera los proyectos personales de otras personas.
+    const isAdmin = session.user.role === "admin";
+    const accessFilter = isAdmin ? "" : `AND ${READABLE_CONVERSATION_SQL}`;
+    const params: (number | string)[] = [
+      ...(projectId ? [projectId] : []),
+      ...(isAdmin ? [] : [Number(session.user.id), Number(session.user.id)]),
+    ];
     const orderBy = archived ? "ORDER BY c.deleted_at DESC" : "ORDER BY c.updated_at DESC";
 
     const selectFields = `
@@ -60,13 +67,14 @@ export async function GET(request: NextRequest) {
       JOIN models m ON c.model_id = m.id
       LEFT JOIN projects p ON c.project_id = p.id
       LEFT JOIN users u ON c.user_id = u.id
-      WHERE ${whereClause} ${projectFilter}`;
+      WHERE ${whereClause} ${projectFilter} ${accessFilter}`;
 
     if (limit !== null) {
       const [[{ total }]] = await pool.execute<(RowDataPacket & { total: number })[]>(
         `SELECT COUNT(*) as total ${fromClause}`, params
       );
-      const [rows] = await pool.execute<ConversationRow[]>(
+      // query y no execute: MySQL 8.4 rechaza LIMIT ? numérico en consultas preparadas
+      const [rows] = await pool.query<ConversationRow[]>(
         `SELECT ${selectFields} ${fromClause} ${orderBy} LIMIT ? OFFSET ?`,
         [...params, limit, offset]
       );

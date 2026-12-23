@@ -6,6 +6,7 @@
 
 import type { RowDataPacket } from "mysql2";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { isOwnStorageUrl } from "@/lib/s3";
 import { listCanvasVideos, videoFileName } from "@/components/canvas/lib/canvas-videos";
 import { imageFileName, listCanvasImages } from "@/components/canvas/lib/canvas-images";
@@ -24,8 +25,8 @@ export interface CanvasVideoFile {
 type CanvasNode = { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> };
 
 /**
- * Canvas guardado con acceso de lectura (admin, dueño o miembro del
- * proyecto); null si no existe o el usuario no puede leerlo. Los nodos de
+ * Canvas guardado con acceso de lectura (`canReadConversation`); null si no
+ * existe o el usuario no puede leerlo. Los nodos de
  * `fullTypes` vienen con su config; los demás solo con id y tipo (las escenas
  * los necesitan para recorrer sus destinos).
  */
@@ -40,11 +41,7 @@ async function loadCanvas(
   );
   const conv = convs[0];
   if (!conv) return null;
-  if (!user.isAdmin && conv.user_id !== user.id) {
-    if (conv.project_id == null) return null;
-    const [m] = await pool.execute<RowDataPacket[]>(`SELECT 1 FROM project_users WHERE project_id = ? AND user_id = ? LIMIT 1`, [conv.project_id, user.id]);
-    if (m.length === 0) return null;
-  }
+  if (!(await canReadConversation({ id: user.id, role: user.isAdmin ? "admin" : "user" }, conversationId))) return null;
 
   const inTypes = fullTypes.map(() => "?").join(",");
   const [nodeRows] = await pool.execute<RowDataPacket[]>(

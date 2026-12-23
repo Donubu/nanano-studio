@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
 interface CanvasNodeRow extends RowDataPacket {
@@ -56,6 +57,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
     const conversation = await verifyConversationAccess(id);
     if (!conversation) {
       return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });

@@ -84,7 +84,8 @@ export async function GET(request: NextRequest) {
       const [[{ total }]] = await pool.execute<(RowDataPacket & { total: number })[]>(
         `SELECT COUNT(*) as total ${baseQuery}`, [...baseParams]
       );
-      const [rows] = await pool.execute<ProjectRow[]>(`
+      // query y no execute: MySQL 8.4 rechaza LIMIT ? numérico en consultas preparadas
+      const [rows] = await pool.query<ProjectRow[]>(`
         SELECT p.id, p.title, p.description, p.client_id, p.status, p.hidden, p.is_personal, p.owner_user_id, p.created_at,
           c.name as client_name, c.logo as client_logo, 0 as generation_count,
           COALESCE(gen.conversation_count, 0) as conversation_count,

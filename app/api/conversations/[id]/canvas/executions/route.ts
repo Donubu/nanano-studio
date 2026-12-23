@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
 interface ConversationCheckRow extends RowDataPacket {
@@ -55,6 +56,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
     const isAdmin = session.user.role === "admin";
 
     const [convRows] = await pool.execute<ConversationCheckRow[]>(
@@ -109,13 +113,14 @@ export async function GET(
     }
 
     // Default: recent execution history
-    const limit = searchParams.get("limit") || "50";
+    const limit = Math.min(Math.max(Math.trunc(Number(searchParams.get("limit"))) || 50, 1), 500);
     const nodeId = searchParams.get("node_id");
 
     const whereExtra = nodeId ? "AND node_id = ?" : "";
-    const params2 = nodeId ? [id, nodeId, Number(limit)] : [id, Number(limit)];
+    const params2 = nodeId ? [id, nodeId, limit] : [id, limit];
 
-    const [rows] = await pool.execute<ExecutionRow[]>(
+    // query y no execute: MySQL 8.4 rechaza LIMIT ? numérico en consultas preparadas
+    const [rows] = await pool.query<ExecutionRow[]>(
       `SELECT * FROM canvas_executions
        WHERE conversation_id = ? ${whereExtra}
        ORDER BY created_at DESC

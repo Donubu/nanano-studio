@@ -723,7 +723,7 @@ export function createMcpServer(user: McpUser): McpServer {
     const c = await getConversation(user, conversacion_id);
     if (c.generation_type !== "canvas") throw new AppError("El ZIP existe solo para canvas. De otra conversación entrega las url de cada resultado (ver_conversacion).");
     const [images, videos] = await Promise.all([canvasImageFiles(c.id, user), canvasVideoFiles(c.id, user)]);
-    if (!images || !videos) throw new AppError("Para descargar este canvas hay que ser quien lo creó o miembro del proyecto.");
+    if (!images || !videos) throw new AppError("Este canvas no existe o es de un proyecto personal de otra persona.");
     const zip = (what: string, files: unknown[]) => (files.length ? { cantidad: files.length, zip: `${publicBaseUrl()}/api/conversations/${c.id}/canvas/${what}/zip` } : { cantidad: 0 });
     return ok({ canvas: { id: c.id, titulo: c.title }, imagenes: zip("images", images.files), videos: zip("videos", videos.files) });
   }));

@@ -2,12 +2,13 @@
 // de un Personaje de otro canvas y listado de lo que se puede vincular.
 //
 // Regla de acceso: el canvas de origen debe ser del MISMO proyecto que el
-// canvas destino (proyecto no nulo) y el usuario debe ser admin, dueño del
-// canvas de origen o miembro del proyecto.
+// canvas destino (proyecto no nulo) y el usuario debe ver ese proyecto (todos,
+// salvo los personales de otra persona) o ser dueño del canvas de origen.
 
 import { createHash } from "crypto";
 import type { RowDataPacket } from "mysql2";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { isOwnStorageUrl } from "@/lib/s3";
 import { imageFileName } from "@/components/canvas/lib/canvas-images";
 import { HANDLE_IDS, baseHandleId, type CharacterNodeData, type LinkState, type LinkedSnapshot, type LinkUsage, type LinkUsageCanvas, type SceneNodeData } from "@/components/canvas/lib/canvas-types";
@@ -67,25 +68,17 @@ async function loadConversation(id: number): Promise<ConvRow | null> {
   return rows[0] ?? null;
 }
 
-async function isProjectMember(projectId: number, userId: number): Promise<boolean> {
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT 1 FROM project_users WHERE project_id = ? AND user_id = ? LIMIT 1`,
-    [projectId, userId],
-  );
-  return rows.length > 0;
-}
-
-/** true si el usuario puede leer canvas del proyecto (admin o miembro). */
+/** true si el usuario ve el proyecto (todos, salvo los personales de otra persona). */
 async function canReadProject(projectId: number, user: LinkUser): Promise<boolean> {
-  return user.isAdmin || (await isProjectMember(projectId, user.id));
+  return (await accessibleProject({ id: user.id, role: user.isAdmin ? "admin" : "user" }, projectId)) !== null;
 }
 
-async function canReadSource(source: ConvRow, target: ConvRow, user: LinkUser, memberCache: Map<number, boolean>): Promise<boolean> {
+async function canReadSource(source: ConvRow, target: ConvRow, user: LinkUser, accessCache: Map<number, boolean>): Promise<boolean> {
   if (source.generation_type !== "canvas") return false;
   if (target.project_id == null || source.project_id !== target.project_id) return false;
   if (user.isAdmin || source.user_id === user.id) return true;
-  if (!memberCache.has(source.project_id)) memberCache.set(source.project_id, await isProjectMember(source.project_id, user.id));
-  return memberCache.get(source.project_id)!;
+  if (!accessCache.has(source.project_id)) accessCache.set(source.project_id, await canReadProject(source.project_id, user));
+  return accessCache.get(source.project_id)!;
 }
 
 function hashSnapshot(snapshot: LinkedSnapshot): string {
@@ -227,7 +220,7 @@ export interface LinkResolution extends LinkRef {
 export async function resolveLinks(targetConversationId: number, user: LinkUser, refs: LinkRef[]): Promise<LinkResolution[] | null> {
   const target = await loadConversation(targetConversationId);
   if (!target) return null;
-  const memberCache = new Map<number, boolean>();
+  const accessCache = new Map<number, boolean>();
   const convCache = new Map<number, ConvRow | null>();
   const canvasCache = new Map<number, SourceCanvas>();
   const out: LinkResolution[] = [];
@@ -242,7 +235,7 @@ export async function resolveLinks(targetConversationId: number, user: LinkUser,
       out.push({ ...base, state: "deleted" });
       continue;
     }
-    if (!(await canReadSource(source, target, user, memberCache))) {
+    if (!(await canReadSource(source, target, user, accessCache))) {
       out.push({ ...base, state: "forbidden" });
       continue;
     }
@@ -293,8 +286,8 @@ export async function listLinkables(targetConversationId: number, user: LinkUser
   const target = await loadConversation(targetConversationId);
   if (!target) return null;
   if (target.project_id == null) return [];
-  if (!(await canReadProject(target.project_id, user)) && target.user_id !== user.id) return [];
-  const isMember = user.isAdmin || (await isProjectMember(target.project_id, user.id));
+  const canRead = await canReadProject(target.project_id, user);
+  if (!canRead && target.user_id !== user.id) return [];
 
   const [convs] = await pool.execute<ConvRow[]>(
     `SELECT id, user_id, project_id, title, generation_type FROM conversations
@@ -303,8 +296,8 @@ export async function listLinkables(targetConversationId: number, user: LinkUser
      LIMIT 200`,
     [target.project_id, targetConversationId],
   );
-  // Sin ser miembro (dueño del canvas destino nada más) solo ve sus canvas.
-  const visible = convs.filter((c) => isMember || c.user_id === user.id);
+  // Si no ve el proyecto (solo es dueño del canvas destino), nada más sus canvas.
+  const visible = convs.filter((c) => canRead || c.user_id === user.id);
   if (visible.length === 0) return [];
 
   const convIds = visible.map((c) => c.id);
@@ -425,8 +418,8 @@ export async function listVideoLinkables(targetConversationId: number, user: Lin
   const target = await loadConversation(targetConversationId);
   if (!target) return null;
   if (target.project_id == null) return [];
-  if (!(await canReadProject(target.project_id, user)) && target.user_id !== user.id) return [];
-  const isMember = user.isAdmin || (await isProjectMember(target.project_id, user.id));
+  const canRead = await canReadProject(target.project_id, user);
+  if (!canRead && target.user_id !== user.id) return [];
   const [convs] = await pool.execute<ConvRow[]>(
     `SELECT c.id, c.user_id, c.project_id, c.title, c.generation_type FROM conversations c
      WHERE c.project_id = ? AND c.generation_type = 'canvas' AND c.deleted_at IS NULL AND c.id <> ?
@@ -434,7 +427,7 @@ export async function listVideoLinkables(targetConversationId: number, user: Lin
      LIMIT 200`,
     [target.project_id, targetConversationId],
   );
-  const visible = convs.filter((c) => isMember || c.user_id === user.id);
+  const visible = convs.filter((c) => canRead || c.user_id === user.id);
   const out: VideoCanvas[] = [];
   for (const c of visible) {
     const canvas = await loadSourceCanvas(c.id);
@@ -470,15 +463,15 @@ export async function listVideoLinkables(targetConversationId: number, user: Lin
 
 /**
  * Uso de los nodos de un canvas como vinculados en OTROS canvas del mismo
- * proyecto. Mismo acceso que leer el canvas de origen (admin, dueño o miembro
- * del proyecto); sin ser miembro solo se ven los canvas propios.
+ * proyecto. Mismo acceso que leer el canvas de origen (quien ve el
+ * proyecto o su dueño); sin ver el proyecto, solo los canvas propios.
  */
 export async function listLinkUsage(sourceConversationId: number, user: LinkUser): Promise<LinkUsage | null> {
   const source = await loadConversation(sourceConversationId);
   if (!source) return null;
   if (source.project_id == null) return {};
-  const isMember = user.isAdmin || (await isProjectMember(source.project_id, user.id));
-  if (!isMember && source.user_id !== user.id) return {};
+  const canRead = await canReadProject(source.project_id, user);
+  if (!canRead && source.user_id !== user.id) return {};
 
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT n.id, n.conversation_id, c.title, c.user_id,
@@ -491,7 +484,7 @@ export async function listLinkUsage(sourceConversationId: number, user: LinkUser
        AND JSON_EXTRACT(n.config, '$.sourceConversationId') = ?`,
     [source.project_id, sourceConversationId, sourceConversationId],
   );
-  const visible = rows.filter((r) => isMember || r.user_id === user.id);
+  const visible = rows.filter((r) => canRead || r.user_id === user.id);
   if (visible.length === 0) return {};
 
   const convIds = [...new Set(visible.map((r) => r.conversation_id as number))];

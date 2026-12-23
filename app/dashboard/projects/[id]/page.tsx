@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { EyeOff, Loader2, Pencil, Trash2, X } from "lucide-react";
+import { EyeOff, Loader2, Pencil, Trash2 } from "lucide-react";
 import { DAYS, DailyCost, Figure, Ranking, TOP, Totals, compact, count, pieces, usd, type Period } from "@/components/dashboard/activity";
 import { ProjectCalendar } from "@/components/dashboard/project-calendar";
 import { ProjectFormDialog, ProjectStatus } from "@/components/dashboard/project-form";
 import { load, send } from "@/components/dashboard/send";
 import {
-  AddPerson,
   BackLink,
   ClientMark,
   ConfirmDialog,
@@ -18,7 +17,6 @@ import {
   ListRow,
   PageHeader,
   PageLoading,
-  Person,
   QuietButton,
   RowMenu,
   Section,
@@ -51,11 +49,10 @@ interface Stats {
   totalEstimatedCost: number;
 }
 
-type Tab = "resumen" | "calendario" | "equipo" | "etiquetas";
+type Tab = "resumen" | "calendario" | "etiquetas";
 const TABS: { id: Tab; label: string }[] = [
   { id: "resumen", label: "Resumen" },
   { id: "calendario", label: "Calendario" },
-  { id: "equipo", label: "Equipo" },
   { id: "etiquetas", label: "Etiquetas" },
 ];
 
@@ -130,7 +127,6 @@ export default function ProjectDetailPage() {
 
       {tab === "resumen" && <Overview projectId={projectId} />}
       {tab === "calendario" && <ProjectCalendar projectId={projectId} />}
-      {tab === "equipo" && <Team projectId={projectId} onConfirm={setConfirm} />}
       {tab === "etiquetas" && <Tags projectId={projectId} onConfirm={setConfirm} />}
 
       <ProjectFormDialog open={editing} onOpenChange={setEditing} project={project} onSaved={fetchProject} />
@@ -187,81 +183,6 @@ function Overview({ projectId }: { projectId: number }) {
         )}
       </div>
     </div>
-  );
-}
-
-interface Member {
-  id: number;
-  user_id: number;
-  user_email: string;
-  user_name: string | null;
-  user_image: string | null;
-}
-
-function Team({ projectId, onConfirm }: { projectId: number; onConfirm: (request: ConfirmRequest) => void }) {
-  const [members, setMembers] = useState<Member[] | null>(null);
-  const [users, setUsers] = useState<{ id: number; name: string | null; email: string; deleted_at: string | null }[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    const list = await load<Member[]>(`/api/projects/${projectId}/users`);
-    setMembers(list ?? []);
-    if (!list) setError("No se pudo cargar el equipo. Recarga la página.");
-  }, [projectId]);
-
-  useEffect(() => {
-    void (async () => {
-      await refresh();
-      setUsers((await load<typeof users>("/api/users")) ?? []);
-    })();
-  }, [refresh]);
-
-  if (!members) return <PageLoading />;
-  return (
-    <Section title="Equipo" description="Todos pueden entrar al proyecto. Quienes están en el equipo pueden además vincular y descargar los canvas que hicieron otras personas.">
-      <FormError>{error}</FormError>
-      {members.length === 0 && !error && <p className="py-4 text-muted-foreground">Todavía no hay nadie en el equipo.</p>}
-      <ul>
-        {members.map((m) => (
-          <ListRow
-            key={m.id}
-            actions={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Quitar a ${m.user_name || m.user_email}`}
-                className="h-10 w-10 cursor-pointer rounded-xl text-muted-foreground"
-                onClick={() =>
-                  onConfirm({
-                    title: `¿Quitar a ${m.user_name || m.user_email} del equipo?`,
-                    description: "Podrá seguir entrando al proyecto. Puedes volver a agregarlo cuando quieras.",
-                    action: "Quitar del equipo",
-                    run: async () => {
-                      const failed = await send(`/api/projects/${projectId}/users?user_id=${m.user_id}`, "DELETE");
-                      if (!failed) await refresh();
-                      return failed;
-                    },
-                  })
-                }
-              >
-                <X aria-hidden />
-              </Button>
-            }
-          >
-            <Person name={m.user_name} email={m.user_email} image={m.user_image} />
-          </ListRow>
-        ))}
-      </ul>
-      <AddPerson
-        people={users.filter((u) => !u.deleted_at && !members.some((m) => m.user_id === u.id))}
-        onAdd={async (userId) => {
-          const failed = await send(`/api/projects/${projectId}/users`, "POST", { user_id: userId });
-          setError(failed);
-          if (!failed) await refresh();
-          return !failed;
-        }}
-      />
-    </Section>
   );
 }
 

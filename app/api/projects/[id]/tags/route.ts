@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface TagRow extends RowDataPacket {
@@ -25,6 +26,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await accessibleProject(session.user, Number(id)))) {
+      return NextResponse.json({ error: "Proyecto no encontrado" }, { status: 404 });
+    }
 
     // Get tags with usage count
     const [tags] = await pool.execute<TagRow[]>(`

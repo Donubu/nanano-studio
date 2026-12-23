@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface ProjectRow extends RowDataPacket {
@@ -24,6 +25,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await accessibleProject(session.user, Number(id)))) {
+      return NextResponse.json({ error: "Proyecto no encontrado" }, { status: 404 });
+    }
 
     // Admin puede ver cualquier proyecto
     if (session.user.role === "admin") {
@@ -46,14 +50,14 @@ export async function GET(
       return NextResponse.json(rows[0]);
     }
 
-    // Usuario normal: acceso si proyecto no es hidden
+    // El acceso ya se verificó arriba (accessibleProject)
     const [rows] = await pool.execute<ProjectRow[]>(`
       SELECT
         p.id, p.title, p.description, p.client_id, p.status, p.created_at,
         c.name as client_name, c.logo as client_logo
       FROM projects p
       LEFT JOIN clients c ON p.client_id = c.id
-      WHERE p.id = ? AND p.hidden = 0
+      WHERE p.id = ?
     `, [id]);
 
     if (rows.length === 0) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { canReadConversation } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 
 interface ConversationRow extends RowDataPacket {
@@ -55,6 +56,9 @@ export async function GET(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
     const { searchParams } = new URL(request.url);
     const includeArchived = searchParams.get("archived") === "true";
 
@@ -183,6 +187,9 @@ export async function PUT(
     }
 
     const { id } = await params;
+    if (!(await canReadConversation(session.user, id))) {
+      return NextResponse.json({ error: "Conversación no encontrada" }, { status: 404 });
+    }
     const body = await request.json();
     const {
       title,

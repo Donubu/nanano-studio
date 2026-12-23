@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { RowDataPacket, ResultSetHeader } from "mysql2";
 import { uploadImageToS3, generateUploadFileName, isS3Configured } from "@/lib/s3";
 import { parseDataUrl } from "@/lib/data-url";
@@ -27,6 +28,9 @@ export async function GET(
     }
 
     const { id: projectId } = await params;
+    if (!(await accessibleProject(session.user, Number(projectId)))) {
+      return NextResponse.json({ error: "Proyecto no encontrado" }, { status: 404 });
+    }
 
 
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
 interface GenerationRow extends RowDataPacket {
@@ -59,6 +60,9 @@ export async function GET(
     }
 
     const { id: projectId } = await params;
+    if (!(await accessibleProject(session.user, Number(projectId)))) {
+      return NextResponse.json({ error: "Proyecto no encontrado" }, { status: 404 });
+    }
     const { searchParams } = new URL(request.url);
 
     // Filter parameters

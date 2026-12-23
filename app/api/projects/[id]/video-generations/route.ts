@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
+import { accessibleProject } from "@/lib/project-access";
 import { RowDataPacket } from "mysql2";
 
 interface VideoGenerationRow extends RowDataPacket {
@@ -30,6 +31,9 @@ export async function GET(
     }
 
     const { id: projectId } = await params;
+    if (!(await accessibleProject(session.user, Number(projectId)))) {
+      return NextResponse.json({ error: "Proyecto no encontrado" }, { status: 404 });
+    }
 
     // Obtener todos los videos generados del proyecto (compartidos entre usuarios del proyecto)
     const [generations] = await pool.execute<VideoGenerationRow[]>(
