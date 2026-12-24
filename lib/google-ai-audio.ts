@@ -157,6 +157,29 @@ export interface AudioGenerationProgress {
   message: string;
 }
 
+/**
+ * Arma el prompt separando la dirección del texto que se lee. Pegados sin
+ * rótulos, el filtro de Gemini rechaza textos inocentes (PROHIBITED_CONTENT).
+ */
+export function buildTtsPrompt(text: string, stylePrompt?: string): string {
+  const style = stylePrompt?.trim();
+  if (!style) return text;
+  return `Lee en voz alta el texto que está bajo "Texto". La dirección indica cómo decirlo y no se lee.\n\nDirección: ${style}\n\nTexto:\n${text}`;
+}
+
+/** Mensaje para el usuario cuando Gemini responde sin audio. */
+export function noAudioMessage(response: {
+  promptFeedback?: { blockReason?: string };
+  candidates?: Array<{ finishReason?: string }>;
+}): string {
+  const blocked = response.promptFeedback?.blockReason;
+  if (blocked) {
+    return `El filtro de contenido de Google rechazó el pedido (${blocked}). Prueba cambiando la dirección de voz o el texto.`;
+  }
+  const reason = response.candidates?.[0]?.finishReason;
+  return `Google no devolvió audio${reason ? ` (${reason})` : ""}. Intenta de nuevo.`;
+}
+
 // ============================================
 // SINGLE SPEAKER GENERATION
 // ============================================
@@ -182,9 +205,7 @@ export async function generateSingleSpeakerAudio(
 
   try {
     // Build the prompt with optional style instructions
-    const prompt = config.stylePrompt
-      ? `${config.stylePrompt}\n\n${text}`
-      : text;
+    const prompt = buildTtsPrompt(text, config.stylePrompt);
 
     const response = await withRetry(
       () => client.models.generateContent({
@@ -216,7 +237,7 @@ export async function generateSingleSpeakerAudio(
     const audioData = extractAudioFromResponse(response);
 
     if (!audioData) {
-      throw new Error("No audio data in response");
+      throw new Error(noAudioMessage(response));
     }
 
     onProgress?.({
@@ -278,9 +299,7 @@ export async function generateMultiSpeakerAudio(
     }));
 
     // Build the prompt with optional style instructions
-    const prompt = config.stylePrompt
-      ? `${config.stylePrompt}\n\n${text}`
-      : text;
+    const prompt = buildTtsPrompt(text, config.stylePrompt);
 
     const response = await withRetry(
       () => client.models.generateContent({
@@ -310,7 +329,7 @@ export async function generateMultiSpeakerAudio(
     const audioData = extractAudioFromResponse(response);
 
     if (!audioData) {
-      throw new Error("No audio data in response");
+      throw new Error(noAudioMessage(response));
     }
 
     onProgress?.({
